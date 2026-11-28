@@ -18,6 +18,25 @@ PER_JOB = 1.6
 MIN_FREE = float(os.environ.get('BUILDSUP_MIN_FREE', '1.5'))
 
 
+def parallel_args(jobs):
+    """The jobs option of a build command.
+
+    Under the launcher's worker monitor (PORT_WORKERS_AUTO=1 and a jobserver in MAKEFLAGS; port-installer's
+    setup/port_workers.py) there is none: Ninja takes its jobs from the jobserver, which the monitor moves with the
+    free RAM and the CPU. Otherwise it is the number given."""
+    if os.environ.get('PORT_WORKERS_AUTO') == '1' and 'jobserver-auth' in os.environ.get('MAKEFLAGS', ''):
+        return []
+    return ['--parallel', str(jobs)]
+
+
+def env_jobs():
+    """PORT_JOBS: the number of jobs the launcher's setup chose (0 when it is not set)."""
+    try:
+        return max(0, int(os.environ.get('PORT_JOBS', '0')))
+    except ValueError:
+        return 0
+
+
 def say(text):
     with status.open('a', encoding='utf-8') as f:
         f.write(time.strftime('%H:%M:%S ') + text + '\n')
@@ -48,7 +67,7 @@ for attempt in range(1, 41):
     say(f'start attempt={attempt} jobs={jobs} free={free_gb():.1f}GB')
     log = ROOT / 'analysis/build-attempt.log'
     with log.open('wb') as out:
-        rc = subprocess.run(['cmake', '--build', str(build), '--target', 'ps2EntryRunner', '--parallel', str(jobs)],
+        rc = subprocess.run(['cmake', '--build', str(build), '--target', 'ps2EntryRunner', *parallel_args(jobs)],
                             stdout=out, stderr=subprocess.STDOUT).returncode
     text = log.read_text(errors='replace')
     with (ROOT / 'analysis/build-status.txt.log').open('a', encoding='utf-8') as f:

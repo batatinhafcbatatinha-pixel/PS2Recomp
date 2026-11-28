@@ -12,6 +12,25 @@ GIB = 1024 ** 3
 BUDGET = 16 * GIB  # a full build with the generated game code
 
 
+def parallel_args(jobs):
+    """The jobs option of a build command.
+
+    Under the launcher's worker monitor (PORT_WORKERS_AUTO=1 and a jobserver in MAKEFLAGS; port-installer's
+    setup/port_workers.py) there is none: Ninja takes its jobs from the jobserver, which the monitor moves with the
+    free RAM and the CPU. Otherwise it is the number given."""
+    if os.environ.get('PORT_WORKERS_AUTO') == '1' and 'jobserver-auth' in os.environ.get('MAKEFLAGS', ''):
+        return []
+    return ['--parallel', str(jobs)]
+
+
+def env_jobs():
+    """PORT_JOBS: the number of jobs the launcher's setup chose (0 when it is not set)."""
+    try:
+        return max(0, int(os.environ.get('PORT_JOBS', '0')))
+    except ValueError:
+        return 0
+
+
 def size():
     return sum(p.stat().st_size for p in BUILD.rglob('*') if p.is_file()) if BUILD.exists() else 0
 
@@ -61,7 +80,7 @@ def main():
     run(configure,
         'native-configure.log')
     if not args.configure_only:
-        run(['cmake', '--build', BUILD, '--target', args.target, '--parallel', str(args.jobs)], 'native-build.log')
+        run(['cmake', '--build', BUILD, '--target', args.target, *parallel_args(args.jobs)], 'native-build.log')
         (ROOT / 'build-location.txt').write_text(str(BUILD / 'ps2recomp/ps2xRuntime') + '\n', encoding='utf-8')
     print(f'Native build bytes: {size()}; game was not executed')
 

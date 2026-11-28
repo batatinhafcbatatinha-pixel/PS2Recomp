@@ -88,6 +88,25 @@ class Port:
             return Path(os.path.abspath(p)).as_posix()
 
 
+def parallel_args(jobs):
+    """The jobs option of a build command.
+
+    Under the launcher's worker monitor (PORT_WORKERS_AUTO=1 and a jobserver in MAKEFLAGS; port-installer's
+    setup/port_workers.py) there is none: Ninja takes its jobs from the jobserver, which the monitor moves with the
+    free RAM and the CPU. Otherwise it is the number given."""
+    if os.environ.get('PORT_WORKERS_AUTO') == '1' and 'jobserver-auth' in os.environ.get('MAKEFLAGS', ''):
+        return []
+    return ['--parallel', str(jobs)]
+
+
+def env_jobs():
+    """PORT_JOBS: the number of jobs the launcher's setup chose (0 when it is not set)."""
+    try:
+        return max(0, int(os.environ.get('PORT_JOBS', '0')))
+    except ValueError:
+        return 0
+
+
 def log(msg):
     print(msg, flush=True)
 
@@ -542,7 +561,7 @@ def step_compile(port, args):
     tries_at_one = 0
     while True:
         try:
-            run(['cmake', '--build', native, '--target', 'ps2EntryRunner', '--parallel', str(jobs)], env=env,
+            run(['cmake', '--build', native, '--target', 'ps2EntryRunner', *parallel_args(jobs)], env=env,
                 logfile=port.log / 'compile.log')
             break
         except SystemExit:
@@ -788,7 +807,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('step', choices=list(STEPS) + ['prepare', 'all'])
     parser.add_argument('--port', default='.', help='port folder (game_files/ inside); default: current folder')
-    parser.add_argument('--jobs', type=int, default=0, help='parallel compile jobs (default: from free memory)')
+    parser.add_argument('--jobs', type=int, default=env_jobs(), help='parallel compile jobs (default: from free memory)')
     parser.add_argument('--configure-only', action='store_true', help='compile: configure the build only')
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--work', help='folder for build/ and observed/ (default: the port folder)')
