@@ -88,6 +88,8 @@ else()
         GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
         GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
         GIT_PROGRESS TRUE
+        # InitAudioDevice opens the sound output chosen in the launcher (rlPreferredPlaybackDevice, ps2_runtime.cpp).
+        PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/raylib_audio_output.cmake"
     )
     FetchContent_MakeAvailable(raylib)
 

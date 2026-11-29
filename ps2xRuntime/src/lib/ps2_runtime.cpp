@@ -42,6 +42,10 @@ bool tryBindCodWawMpeg(PS2Runtime &runtime, uint8_t *rdram, uint32_t target);
 #include "GameHostThread.h"
 #include "Kernel/Stubs/Audio.h"
 #include "Kernel/Stubs/GS.h"
+#if defined(_WIN32) && defined(PS2X_PORT_INPUT)
+#include "port_input.h"
+extern "C" char rlPreferredPlaybackDevice[256];   // raylib's raudio.c, see cmake/raylib_audio_output.cmake
+#endif
 #include "Kernel/Stubs/MPEG.h"
 #include "ps2_host_backend.h"
 #include "ps2_iop_host.h"
@@ -1147,6 +1151,10 @@ bool PS2Runtime::initialize(const char *title)
             }
         }
         ps2UpdateHostPadInput();
+#if defined(_WIN32) && defined(PS2X_PORT_INPUT)
+        // The sound output chosen in the launcher (input.ini [audio]); raylib's InitAudioDevice is patched to open it.
+        std::snprintf(rlPreferredPlaybackDevice, sizeof rlPreferredPlaybackDevice, "%s", port_input_audio_output(nullptr));
+#endif
         InitAudioDevice();
         m_audioBackend.setAudioReady(IsAudioDeviceReady());
         if (IsAudioDeviceReady() && ps2x::iop::spu2Enabled())
