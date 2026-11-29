@@ -11,22 +11,23 @@ include(FetchContent)
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        docking
+    # Same tag as ps2xRuntime's debug UI; when that is on its declaration comes first and is the one used.
+    GIT_TAG        v1.92.7-docking
     GIT_SHALLOW    TRUE
 )
 
 FetchContent_Declare(
     imgui_colortextedit
     GIT_REPOSITORY https://github.com/BalazsJako/ImGuiColorTextEdit.git
-    GIT_TAG        master
-    GIT_SHALLOW    TRUE
+    # Pinned (no tags upstream): master as of 2025-11-24.
+    GIT_TAG        ca2f9f1462e3b60e56351bc466acda448c5ea50d
 )
 
 FetchContent_Declare(
     imgui_club
     GIT_REPOSITORY https://github.com/ocornut/imgui_club.git
-    GIT_TAG        main
-    GIT_SHALLOW    TRUE
+    # Pinned (no tags upstream): main as of 2026-08-23.
+    GIT_TAG        b083116866e05e0d4bccb2c7f28d94a76ee4965e
 )
 
 FetchContent_Declare(
