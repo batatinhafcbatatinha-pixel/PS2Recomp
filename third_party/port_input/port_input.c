@@ -562,25 +562,27 @@ static char g_audio_name[2][256];
 
 #if defined(_WIN32)
 /* The launcher writes input.ini with WritePrivateProfileStringW: read it the same way, then as UTF-8. */
-static void read_audio_key(const char *path, const char *key, char *out, size_t size)
+static void read_ini_key(const char *path, const char *section, const char *key, char *out, size_t size)
 {
-    wchar_t wpath[1024], wkey[32], value[256];
-    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) || !MultiByteToWideChar(CP_UTF8, 0, key, -1, wkey, 32))
+    wchar_t wpath[1024], wsection[32], wkey[32], value[256];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) || !MultiByteToWideChar(CP_UTF8, 0, key, -1, wkey, 32) ||
+        !MultiByteToWideChar(CP_UTF8, 0, section, -1, wsection, 32))
         return;
-    if (GetPrivateProfileStringW(L"audio", wkey, L"", value, 256, wpath) > 0)
+    if (GetPrivateProfileStringW(wsection, wkey, L"", value, 256, wpath) > 0)
         WideCharToMultiByte(CP_UTF8, 0, value, -1, out, (int)size, NULL, NULL);
 }
 #else
-static void read_audio_key(const char *path, const char *key, char *out, size_t size)
+static void read_ini_key(const char *path, const char *section, const char *key, char *out, size_t size)
 {
     FILE *f = fopen(path, "r");
-    char line[1024];
+    char line[1024], head[40];
     int in_section = 0;
     if (!f)
         return;
+    snprintf(head, sizeof head, "[%s]", section);
     while (fgets(line, sizeof line, f)) {
         char *s = trim(line), *eq;
-        if (*s == '[') { in_section = !_strnicmp(s, "[audio]", 7); continue; }
+        if (*s == '[') { in_section = !_strnicmp(s, head, strlen(head)); continue; }
         if (!in_section || !(eq = strchr(s, '=')))
             continue;
         *eq = 0;
@@ -617,7 +619,8 @@ static int launcher_dir(char *out, size_t size)
 #endif
 }
 
-static const char *audio_name(const char *game_dir, int input)
+/* [section] key from the launcher's input.ini, then the game's over it; out is left as it is when neither has it. */
+static void read_setting(const char *game_dir, const char *section, const char *key, char *out, size_t size)
 {
     char dir[1024], path[1100];
 #if defined(_WIN32)
@@ -625,19 +628,23 @@ static const char *audio_name(const char *game_dir, int input)
 #else
     const char sep = '/';
 #endif
-    char *out = g_audio_name[input ? 1 : 0];
-    const char *key = input ? "input" : "output";
-    out[0] = 0;
     if (launcher_dir(dir, sizeof dir)) {
         snprintf(path, sizeof path, "%s%cinput.ini", dir, sep);
-        read_audio_key(path, key, out, sizeof g_audio_name[0]);
+        read_ini_key(path, section, key, out, size);
     }
     if (!game_dir)
         game_dir = getenv("PORT_INPUT_GAME_DIR");
     if (game_dir && *game_dir) {
         snprintf(path, sizeof path, "%s%cinput.ini", game_dir, sep);
-        read_audio_key(path, key, out, sizeof g_audio_name[0]);
+        read_ini_key(path, section, key, out, size);
     }
+}
+
+static const char *audio_name(const char *game_dir, int input)
+{
+    char *out = g_audio_name[input ? 1 : 0];
+    out[0] = 0;
+    read_setting(game_dir, "audio", input ? "input" : "output", out, sizeof g_audio_name[0]);
     return out;
 }
 
@@ -770,3 +777,699 @@ const wchar_t *port_input_audio_endpoint(const char *game_dir, int input)
     return found;
 }
 #endif
+
+/* ---------------------------------------------------------------- audio interfaces (ASIO)
+ * The way rs_asio (github.com/mdias/rs_asio) gives Rocksmith a USB audio interface: the interface's ASIO driver,
+ * opened by its CLSID from HKLM\SOFTWARE\ASIO, one channel of it per instrument or microphone, and a pair of its
+ * outputs for the game's sound. The IASIO interface is declared here from its documented layout (no ASIO SDK). The
+ * driver runs on a thread of its own (its COM apartment); its buffer switches move samples through lock-free rings:
+ * one per input, read by the game at its own rate, and one for the output, written by the game. */
+
+#if defined(_WIN32)
+typedef long AsioErr;          /* ASIO's long: 32 bits on Windows, both widths */
+#define ASE_OK 0
+
+#if defined(_M_IX86) || defined(__i386__)
+/* IASIO's methods are thiscall on 32-bit Windows: __fastcall with an unused second register argument is that call */
+#define ASIO_CC __fastcall
+#define ASIO_THIS void *self, void *edx_
+#define ASIO_ME(p) (p), NULL
+#else
+#define ASIO_CC
+#define ASIO_THIS void *self
+#define ASIO_ME(p) (p)
+#endif
+
+typedef struct { long channel, isInput, isActive, channelGroup, type; char name[32]; } AsioChannelInfo;
+typedef struct { long isInput, channelNum; void *buffers[2]; } AsioBufferInfo;
+typedef struct {
+    void (*bufferSwitch)(long index, long direct);
+    void (*sampleRateDidChange)(double rate);
+    long (*asioMessage)(long selector, long value, void *message, double *opt);
+    void *(*bufferSwitchTimeInfo)(void *time, long index, long direct);
+} AsioCallbacks;
+
+typedef struct AsioVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *, const GUID *, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *);
+    ULONG (STDMETHODCALLTYPE *Release)(void *);
+    long (ASIO_CC *init)(ASIO_THIS, void *sys);
+    void (ASIO_CC *getDriverName)(ASIO_THIS, char *name);
+    long (ASIO_CC *getDriverVersion)(ASIO_THIS);
+    void (ASIO_CC *getErrorMessage)(ASIO_THIS, char *text);
+    AsioErr (ASIO_CC *start)(ASIO_THIS);
+    AsioErr (ASIO_CC *stop)(ASIO_THIS);
+    AsioErr (ASIO_CC *getChannels)(ASIO_THIS, long *ins, long *outs);
+    AsioErr (ASIO_CC *getLatencies)(ASIO_THIS, long *in, long *out);
+    AsioErr (ASIO_CC *getBufferSize)(ASIO_THIS, long *min, long *max, long *preferred, long *granularity);
+    AsioErr (ASIO_CC *canSampleRate)(ASIO_THIS, double rate);
+    AsioErr (ASIO_CC *getSampleRate)(ASIO_THIS, double *rate);
+    AsioErr (ASIO_CC *setSampleRate)(ASIO_THIS, double rate);
+    AsioErr (ASIO_CC *getClockSources)(ASIO_THIS, void *clocks, long *count);
+    AsioErr (ASIO_CC *setClockSource)(ASIO_THIS, long ref);
+    AsioErr (ASIO_CC *getSamplePosition)(ASIO_THIS, void *pos, void *stamp);
+    AsioErr (ASIO_CC *getChannelInfo)(ASIO_THIS, AsioChannelInfo *info);
+    AsioErr (ASIO_CC *createBuffers)(ASIO_THIS, AsioBufferInfo *infos, long count, long size, AsioCallbacks *callbacks);
+    AsioErr (ASIO_CC *disposeBuffers)(ASIO_THIS);
+    AsioErr (ASIO_CC *controlPanel)(ASIO_THIS);
+    AsioErr (ASIO_CC *future)(ASIO_THIS, long selector, void *opt);
+    AsioErr (ASIO_CC *outputReady)(ASIO_THIS);
+} AsioVtbl;
+typedef struct { AsioVtbl *v; } Asio;
+
+/* ASIO's sample types (the little-endian ones; the big-endian ones are for Macs) */
+enum { AST_INT16 = 16, AST_INT24 = 17, AST_INT32 = 18, AST_FLOAT32 = 19, AST_FLOAT64 = 20,
+       AST_INT32_16 = 24, AST_INT32_18 = 25, AST_INT32_20 = 26, AST_INT32_24 = 27 };
+
+/* ---- the drivers installed */
+
+typedef struct { char name[128]; CLSID clsid; } AsioDriver;
+#define MAX_ASIO_DRIVERS 32
+static AsioDriver g_asio_drivers[MAX_ASIO_DRIVERS];
+static int g_asio_driver_count = -1;
+
+#if defined(PORT_INPUT_TESTING)
+/* tests: an IASIO object of their own for a driver name (NULL: the installed drivers) */
+void *(*port_input_asio_test_driver)(const char *name);
+#endif
+
+static void asio_list_drivers(void)
+{
+    HMODULE adv = LoadLibraryA("advapi32.dll"), ole = LoadLibraryA("ole32.dll");
+    LONG (WINAPI *open)(HKEY, LPCWSTR, DWORD, REGSAM, HKEY *);
+    LONG (WINAPI *enumKey)(HKEY, DWORD, LPWSTR, LPDWORD, LPDWORD, LPWSTR, LPDWORD, PFILETIME);
+    LONG (WINAPI *getValue)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID, LPDWORD);
+    LONG (WINAPI *close)(HKEY);
+    HRESULT (WINAPI *clsidFrom)(LPCOLESTR, LPCLSID);
+    HKEY root;
+    g_asio_driver_count = 0;
+    if (!adv || !ole)
+        return;
+    *(FARPROC *)&open = GetProcAddress(adv, "RegOpenKeyExW");
+    *(FARPROC *)&enumKey = GetProcAddress(adv, "RegEnumKeyExW");
+    *(FARPROC *)&getValue = GetProcAddress(adv, "RegGetValueW");
+    *(FARPROC *)&close = GetProcAddress(adv, "RegCloseKey");
+    *(FARPROC *)&clsidFrom = GetProcAddress(ole, "CLSIDFromString");
+    /* this process's own registry view: a 32-bit game finds the 32-bit drivers, a 64-bit one the 64-bit drivers */
+    if (!open || !enumKey || !getValue || !close || !clsidFrom ||
+        open(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ASIO", 0, KEY_READ, &root) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0; g_asio_driver_count < MAX_ASIO_DRIVERS; i++) {
+        wchar_t name[128], clsid[64];
+        DWORD n = 128, size = sizeof clsid;
+        if (enumKey(root, i, name, &n, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        AsioDriver *d = &g_asio_drivers[g_asio_driver_count];
+        if (getValue(root, name, L"CLSID", 0x2 /* RRF_RT_REG_SZ */, NULL, clsid, &size) == ERROR_SUCCESS &&
+            clsidFrom(clsid, &d->clsid) == 0 &&
+            WideCharToMultiByte(CP_UTF8, 0, name, -1, d->name, sizeof d->name, NULL, NULL))
+            g_asio_driver_count++;
+    }
+    close(root);
+}
+
+/* ---- rings: one writer thread, one reader thread */
+
+typedef struct {
+    float *data;
+    uint32_t size;               /* a power of two (samples) */
+    volatile LONG w, r;          /* samples written / read, wrapping */
+} AsioRing;
+
+static void ring_init(AsioRing *q, uint32_t size)
+{
+    q->data = (float *)calloc(size, sizeof(float));
+    q->size = q->data ? size : 0;
+    q->w = q->r = 0;
+}
+
+static uint32_t ring_count(const AsioRing *q) { return (uint32_t)q->w - (uint32_t)q->r; }
+
+static void ring_push(AsioRing *q, float v)
+{
+    uint32_t w = (uint32_t)q->w;
+    if (!q->size || w - (uint32_t)q->r >= q->size)
+        return;                  /* full: the newest is dropped */
+    q->data[w & (q->size - 1)] = v;
+    MemoryBarrier();
+    q->w = (LONG)(w + 1);
+}
+
+static int ring_pop(AsioRing *q, float *v)
+{
+    uint32_t r = (uint32_t)q->r;
+    if (!q->size || (uint32_t)q->w == r)
+        return 0;
+    MemoryBarrier();
+    *v = q->data[r & (q->size - 1)];
+    MemoryBarrier();
+    q->r = (LONG)(r + 1);
+    return 1;
+}
+
+/* A linear resampler between the interface's rate and the game's. */
+typedef struct { double pos; float prev[2], next[2]; int primed; } AsioResampler;
+
+/* ---- the running driver */
+
+#define ASIO_INPUTS 3            /* PORT_ASIO_INSTRUMENT1, PORT_ASIO_INSTRUMENT2, PORT_ASIO_MIC */
+static struct {
+    int wanted;
+    volatile LONG running;
+    char driver[128];
+    int channel[ASIO_INPUTS];    /* 1-based input channels, 0 = none */
+    int output, out_channel;     /* the game's sound to outputs out_channel and out_channel + 1 (1-based) */
+    int ask_buffer, ask_rate;
+    /* set on the driver thread */
+    Asio *asio;
+    long ins, outs, buffer, out_ready;
+    int rate;
+    AsioBufferInfo infos[ASIO_INPUTS + 2];
+    long types[ASIO_INPUTS + 2];
+    int slot_of[ASIO_INPUTS + 2];   /* the source (0..2) or the output side (3 left, 4 right) of each buffer */
+    int buffer_count;
+    char in_names[ASIO_INPUTS][32];
+    AsioRing in[ASIO_INPUTS], out;   /* out: interleaved stereo */
+    AsioResampler in_rs[ASIO_INPUTS], out_rs;
+    volatile LONG reset;
+    volatile LONG64 played;          /* game frames the interface has played (at its rate) */
+    void (*pull)(int16_t *stereo, int frames, void *user);   /* port_input_asio_pull_s16 */
+    void *pull_user;
+    int pull_rate;
+    HANDLE thread, stop_event, ready_event;
+    char error[192];
+} g_asio;
+
+static float sample_in(const void *buf, long type, long i)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    switch (type) {
+    case AST_INT16: return ((const int16_t *)b)[i] / 32768.0f;
+    case AST_INT24: {
+        const uint8_t *p = b + i * 3;
+        int32_t v = (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24);
+        return v / 2147483648.0f;
+    }
+    case AST_INT32: return ((const int32_t *)b)[i] / 2147483648.0f;
+    case AST_FLOAT32: return ((const float *)b)[i];
+    case AST_FLOAT64: return (float)((const double *)b)[i];
+    case AST_INT32_16: return ((const int32_t *)b)[i] / 32768.0f;
+    case AST_INT32_18: return ((const int32_t *)b)[i] / 131072.0f;
+    case AST_INT32_20: return ((const int32_t *)b)[i] / 524288.0f;
+    case AST_INT32_24: return ((const int32_t *)b)[i] / 8388608.0f;
+    default: return 0.0f;
+    }
+}
+
+static void sample_out(void *buf, long type, long i, float v)
+{
+    uint8_t *b = (uint8_t *)buf;
+    double d = v < -1.0f ? -1.0 : v > 1.0f ? 1.0 : v;
+    switch (type) {
+    case AST_INT16: ((int16_t *)b)[i] = (int16_t)(d * 32767.0); break;
+    case AST_INT24: {
+        int32_t x = (int32_t)(d * 8388607.0);
+        uint8_t *p = b + i * 3;
+        p[0] = (uint8_t)x; p[1] = (uint8_t)(x >> 8); p[2] = (uint8_t)(x >> 16);
+        break;
+    }
+    case AST_INT32: ((int32_t *)b)[i] = (int32_t)(d * 2147483647.0); break;
+    case AST_FLOAT32: ((float *)b)[i] = (float)d; break;
+    case AST_FLOAT64: ((double *)b)[i] = d; break;
+    case AST_INT32_16: ((int32_t *)b)[i] = (int32_t)(d * 32767.0); break;
+    case AST_INT32_18: ((int32_t *)b)[i] = (int32_t)(d * 131071.0); break;
+    case AST_INT32_20: ((int32_t *)b)[i] = (int32_t)(d * 524287.0); break;
+    case AST_INT32_24: ((int32_t *)b)[i] = (int32_t)(d * 8388607.0); break;
+    default: break;
+    }
+}
+
+static int sample_type_known(long t) { return (t >= AST_INT16 && t <= AST_FLOAT64) || (t >= AST_INT32_16 && t <= AST_INT32_24); }
+
+/* The driver's thread, once per buffer: the inputs into their rings, the game's sound out of its ring. */
+static void asio_buffer_switch(long index, long direct)
+{
+    long n = g_asio.buffer, played = 0;
+    void *left = NULL, *right = NULL;
+    long ltype = 0, rtype = 0;
+    (void)direct;
+    for (int k = 0; k < g_asio.buffer_count; k++) {
+        int slot = g_asio.slot_of[k];
+        void *buf = g_asio.infos[k].buffers[index];
+        if (slot < ASIO_INPUTS)
+            for (long i = 0; i < n; i++) ring_push(&g_asio.in[slot], sample_in(buf, g_asio.types[k], i));
+        else if (slot == ASIO_INPUTS) { left = buf; ltype = g_asio.types[k]; }
+        else { right = buf; rtype = g_asio.types[k]; }
+    }
+    if ((left || right) && g_asio.pull) {
+        /* the game's sound asked for here, a buffer ahead at most */
+        static int16_t pcm[8192 * 2];
+        int want = (int)((double)n * g_asio.pull_rate / g_asio.rate) + 2;
+        if (want > 8192) want = 8192;
+        while (ring_count(&g_asio.out) / 2 < (uint32_t)n) {
+            g_asio.pull(pcm, want, g_asio.pull_user);
+            if (port_input_asio_write_s16(pcm, want, 2, g_asio.pull_rate) < want) break;
+        }
+    }
+    if (left || right) {
+        for (long i = 0; i < n; i++) {
+            float l = 0.0f, r = 0.0f;
+            if (ring_count(&g_asio.out) >= 2) { ring_pop(&g_asio.out, &l); ring_pop(&g_asio.out, &r); played++; }
+            if (left) sample_out(left, ltype, i, l);
+            if (right) sample_out(right, rtype, i, r);
+        }
+        if (played) InterlockedExchangeAdd64(&g_asio.played, played);
+    }
+    if (g_asio.out_ready)
+        g_asio.asio->v->outputReady(ASIO_ME(g_asio.asio));
+}
+
+static void *asio_buffer_switch_time(void *time, long index, long direct)
+{
+    asio_buffer_switch(index, direct);
+    return time;
+}
+
+static void asio_reopen_later(void)
+{
+    InterlockedExchange(&g_asio.reset, 1);
+    SetEvent(g_asio.stop_event);
+}
+
+static void asio_rate_changed(double rate) { (void)rate; asio_reopen_later(); }
+
+static long asio_message(long selector, long value, void *message, double *opt)
+{
+    (void)message; (void)opt;
+    switch (selector) {
+    case 1: return value >= 2 && value <= 6;   /* kAsioSelectorSupported: the ones below */
+    case 2: return 2;                          /* kAsioEngineVersion */
+    case 3: case 4:                            /* kAsioResetRequest, kAsioBufferSizeChange: open it again */
+        asio_reopen_later();
+        return 1;
+    case 5: case 6: return 1;                  /* kAsioResyncRequest, kAsioLatenciesChanged */
+    default: return 0;                         /* no time info: bufferSwitch is called */
+    }
+}
+
+static AsioCallbacks g_asio_callbacks = {asio_buffer_switch, asio_rate_changed, asio_message, asio_buffer_switch_time};
+
+static void asio_close(void)
+{
+    if (!g_asio.asio) return;
+    if (g_asio.buffer_count) {
+        g_asio.asio->v->stop(ASIO_ME(g_asio.asio));
+        g_asio.asio->v->disposeBuffers(ASIO_ME(g_asio.asio));
+    }
+    g_asio.asio->v->Release(g_asio.asio);
+    g_asio.asio = NULL;
+    g_asio.buffer_count = 0;
+}
+
+/* Opens the driver and starts it, on the driver thread. 1 when it runs; else g_asio.error says why. */
+static int asio_open(void)
+{
+    HMODULE ole = LoadLibraryA("ole32.dll");
+    HRESULT (WINAPI *create)(const GUID *, void *, DWORD, const GUID *, void **) = NULL;
+    const AsioDriver *drv = NULL;
+    Asio *a = NULL;
+    if (ole) *(FARPROC *)&create = GetProcAddress(ole, "CoCreateInstance");
+#if defined(PORT_INPUT_TESTING)
+    if (port_input_asio_test_driver && (a = (Asio *)port_input_asio_test_driver(g_asio.driver)) != NULL)
+        goto created;
+#endif
+    if (g_asio_driver_count < 0) asio_list_drivers();
+    for (int i = 0; i < g_asio_driver_count && !drv; i++)
+        if (!_stricmp(g_asio.driver, g_asio_drivers[i].name)) drv = &g_asio_drivers[i];
+    if (!drv) { snprintf(g_asio.error, sizeof g_asio.error, "the ASIO driver is not installed"); return 0; }
+    /* an ASIO driver is created with its CLSID as the interface id as well */
+    if (!create || create(&drv->clsid, NULL, 1 /* CLSCTX_INPROC_SERVER */, &drv->clsid, (void **)&a) != 0 || !a) {
+        snprintf(g_asio.error, sizeof g_asio.error, "the driver did not load");
+        return 0;
+    }
+#if defined(PORT_INPUT_TESTING)
+created:
+#endif
+    g_asio.asio = a;
+    if (!a->v->init(ASIO_ME(a), GetDesktopWindow())) {
+        char why[128] = "";
+        a->v->getErrorMessage(ASIO_ME(a), why);
+        snprintf(g_asio.error, sizeof g_asio.error, "the driver did not start (%s)", why);
+        return 0;
+    }
+    g_asio.ins = g_asio.outs = 0;
+    a->v->getChannels(ASIO_ME(a), &g_asio.ins, &g_asio.outs);
+    if (g_asio.ask_rate > 0 && a->v->canSampleRate(ASIO_ME(a), g_asio.ask_rate) == ASE_OK)
+        a->v->setSampleRate(ASIO_ME(a), g_asio.ask_rate);
+    double rate = 0;
+    a->v->getSampleRate(ASIO_ME(a), &rate);
+    g_asio.rate = rate > 0 ? (int)(rate + 0.5) : 48000;
+    long mn = 0, mx = 0, pref = 0, gran = 0;
+    a->v->getBufferSize(ASIO_ME(a), &mn, &mx, &pref, &gran);
+    long size = pref > 0 ? pref : 256;
+    if (g_asio.ask_buffer > 0 && mn > 0 && mx >= mn) {
+        size = g_asio.ask_buffer < mn ? mn : g_asio.ask_buffer > mx ? mx : g_asio.ask_buffer;
+        if (gran == -1) { long p = mn; while (p < size && p * 2 <= mx) p *= 2; size = p; }   /* powers of two */
+        else if (gran > 0) size = mn + (size - mn) / gran * gran;
+        else size = pref > 0 ? pref : mn;                                                  /* one size only */
+    }
+    g_asio.buffer = size;
+    /* the buffers: each chosen input, then the output pair */
+    int n = 0;
+    for (int s = 0; s < ASIO_INPUTS; s++) {
+        int ch = g_asio.channel[s] - 1;
+        g_asio.in_names[s][0] = 0;
+        if (ch < 0 || ch >= g_asio.ins) continue;
+        g_asio.infos[n].isInput = 1;
+        g_asio.infos[n].channelNum = ch;
+        g_asio.slot_of[n++] = s;
+    }
+    if (g_asio.output && g_asio.outs > 0) {
+        int ch = g_asio.out_channel - 1;
+        if (ch < 0 || ch >= g_asio.outs) ch = 0;
+        for (int k = 0; k < 2 && ch + k < g_asio.outs; k++) {
+            g_asio.infos[n].isInput = 0;
+            g_asio.infos[n].channelNum = ch + k;
+            g_asio.slot_of[n++] = ASIO_INPUTS + k;
+        }
+    }
+    if (!n) { snprintf(g_asio.error, sizeof g_asio.error, "none of the chosen channels is on this interface"); return 0; }
+    for (int k = 0; k < n; k++) {
+        AsioChannelInfo info;
+        memset(&info, 0, sizeof info);
+        info.channel = g_asio.infos[k].channelNum;
+        info.isInput = g_asio.infos[k].isInput;
+        a->v->getChannelInfo(ASIO_ME(a), &info);
+        g_asio.types[k] = info.type;
+        if (!sample_type_known(info.type)) {
+            snprintf(g_asio.error, sizeof g_asio.error, "channel %ld has sample type %ld, not supported", info.channel + 1, info.type);
+            return 0;
+        }
+        if (g_asio.slot_of[k] < ASIO_INPUTS) {
+            info.name[31] = 0;
+            snprintf(g_asio.in_names[g_asio.slot_of[k]], 32, "%s", info.name);
+        }
+    }
+    if (a->v->createBuffers(ASIO_ME(a), g_asio.infos, n, size, &g_asio_callbacks) != ASE_OK) {
+        snprintf(g_asio.error, sizeof g_asio.error, "the driver did not make %ld-sample buffers", size);
+        return 0;
+    }
+    g_asio.buffer_count = n;
+    g_asio.out_ready = a->v->outputReady(ASIO_ME(a)) == ASE_OK;
+    if (a->v->start(ASIO_ME(a)) != ASE_OK) {
+        snprintf(g_asio.error, sizeof g_asio.error, "the driver did not start its buffers");
+        return 0;
+    }
+    return 1;
+}
+
+static void asio_log(void)
+{
+    if (g_asio.running)
+        fprintf(stderr, "[asio] %s: %d Hz, %ld-sample buffer (%.1f ms); inputs %d, %d, mic %d; game sound %s\n",
+                g_asio.driver, g_asio.rate, g_asio.buffer, g_asio.buffer * 1000.0 / g_asio.rate, g_asio.channel[0],
+                g_asio.channel[1], g_asio.channel[2], g_asio.output ? "to the interface" : "to the usual output");
+    else
+        fprintf(stderr, "[asio] %s: %s; the game keeps its usual sound\n", g_asio.driver,
+                *g_asio.error ? g_asio.error : "did not start");
+}
+
+static DWORD WINAPI asio_thread(void *unused)
+{
+    HMODULE ole = LoadLibraryA("ole32.dll");
+    HRESULT (WINAPI *init)(void *, DWORD) = NULL;
+    void (WINAPI *uninit)(void) = NULL;
+    (void)unused;
+    if (ole) {
+        *(FARPROC *)&init = GetProcAddress(ole, "CoInitializeEx");
+        *(FARPROC *)&uninit = GetProcAddress(ole, "CoUninitialize");
+    }
+    HRESULT hr = init ? init(NULL, 0x2 /* COINIT_APARTMENTTHREADED */) : (HRESULT)-1;
+    if (!asio_open()) asio_close(); else g_asio.running = 1;
+    SetEvent(g_asio.ready_event);
+    while (g_asio.running) {
+        /* drivers that post window messages to their apartment need them pumped */
+        DWORD w = MsgWaitForMultipleObjects(1, &g_asio.stop_event, FALSE, INFINITE, QS_ALLINPUT);
+        if (w == WAIT_OBJECT_0 + 1) {
+            MSG m;
+            while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+            continue;
+        }
+        if (InterlockedExchange(&g_asio.reset, 0)) {
+            fprintf(stderr, "[asio] the driver asked to be opened again\n");
+            asio_close();
+            g_asio.running = 0;
+            if (!asio_open()) asio_close(); else g_asio.running = 1;
+            asio_log();
+            continue;
+        }
+        break;   /* port_input_asio_stop */
+    }
+    asio_close();
+    g_asio.running = 0;
+    if (uninit && (hr == 0 || hr == 1)) uninit();
+    return 0;
+}
+
+/* One frame (channels values) at the reader's rate into out; 0 when the ring has run dry. */
+static int resample_pull(AsioRing *q, AsioResampler *rs, int channels, double step, float *out)
+{
+    while (!rs->primed || rs->pos >= 1.0) {
+        float v[2] = {0, 0};
+        if (ring_count(q) < (uint32_t)channels) return 0;
+        for (int c = 0; c < channels; c++) ring_pop(q, &v[c]);
+        if (!rs->primed) {
+            for (int c = 0; c < channels; c++) rs->prev[c] = rs->next[c] = v[c];
+            rs->primed = 1;
+            rs->pos = 0;
+            continue;
+        }
+        for (int c = 0; c < channels; c++) { rs->prev[c] = rs->next[c]; rs->next[c] = v[c]; }
+        rs->pos -= 1.0;
+    }
+    for (int c = 0; c < channels; c++) out[c] = rs->prev[c] + (rs->next[c] - rs->prev[c]) * (float)rs->pos;
+    rs->pos += step;
+    return 1;
+}
+#endif
+
+int port_input_asio_start(const char *game_dir)
+{
+#if defined(_WIN32)
+    static const char *keys[ASIO_INPUTS] = {"instrument1", "instrument2", "mic"};
+    char v[64];
+    if (g_asio.wanted)
+        return g_asio.running;
+    memset(&g_asio, 0, sizeof g_asio);
+    g_asio.wanted = 1;
+    read_setting(game_dir, "asio", "driver", g_asio.driver, sizeof g_asio.driver);
+    if (!*g_asio.driver || !_stricmp(g_asio.driver, "none"))
+        return 0;   /* no interface chosen ("none": not for this game): the game keeps its usual sound */
+    g_asio.channel[0] = 1;
+    g_asio.output = 1;
+    g_asio.out_channel = 1;
+    g_asio.ask_rate = 48000;
+    for (int s = 0; s < ASIO_INPUTS; s++) {
+        v[0] = 0;
+        read_setting(game_dir, "asio", keys[s], v, sizeof v);
+        if (*v) g_asio.channel[s] = clampi(atoi(v), 0, 64);
+    }
+    v[0] = 0; read_setting(game_dir, "asio", "output", v, sizeof v); if (*v) g_asio.output = atoi(v) != 0;
+    v[0] = 0; read_setting(game_dir, "asio", "output_channel", v, sizeof v); if (*v) g_asio.out_channel = clampi(atoi(v), 1, 64);
+    v[0] = 0; read_setting(game_dir, "asio", "buffer", v, sizeof v); if (*v) g_asio.ask_buffer = clampi(atoi(v), 0, 8192);
+    v[0] = 0; read_setting(game_dir, "asio", "rate", v, sizeof v); if (*v) g_asio.ask_rate = clampi(atoi(v), 0, 192000);
+    for (int s = 0; s < ASIO_INPUTS; s++) ring_init(&g_asio.in[s], 1u << 16);
+    ring_init(&g_asio.out, 1u << 16);
+    g_asio.stop_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    g_asio.ready_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+    g_asio.thread = CreateThread(NULL, 0, asio_thread, NULL, 0, NULL);
+    if (g_asio.thread) WaitForSingleObject(g_asio.ready_event, 10000);
+    asio_log();
+    return g_asio.running;
+#else
+    (void)game_dir;
+    return 0;
+#endif
+}
+
+void port_input_asio_stop(void)
+{
+#if defined(_WIN32)
+    if (g_asio.thread) {
+        SetEvent(g_asio.stop_event);
+        WaitForSingleObject(g_asio.thread, 5000);
+        CloseHandle(g_asio.thread);
+    }
+    if (g_asio.stop_event) CloseHandle(g_asio.stop_event);
+    if (g_asio.ready_event) CloseHandle(g_asio.ready_event);
+    for (int s = 0; s < ASIO_INPUTS; s++) free(g_asio.in[s].data);
+    free(g_asio.out.data);
+    memset(&g_asio, 0, sizeof g_asio);
+#endif
+}
+
+int port_input_asio_rate(void)
+{
+#if defined(_WIN32)
+    return g_asio.running ? g_asio.rate : 0;
+#else
+    return 0;
+#endif
+}
+
+int port_input_asio_has(int source)
+{
+#if defined(_WIN32)
+    if (!g_asio.running) return 0;
+    if (source == PORT_ASIO_OUTPUT) return g_asio.output && g_asio.outs > 0;
+    return source >= 0 && source < ASIO_INPUTS && g_asio.channel[source] > 0 && g_asio.channel[source] <= g_asio.ins;
+#else
+    (void)source;
+    return 0;
+#endif
+}
+
+const char *port_input_asio_channel_name(int source)
+{
+#if defined(_WIN32)
+    return source >= 0 && source < ASIO_INPUTS ? g_asio.in_names[source] : "";
+#else
+    (void)source;
+    return "";
+#endif
+}
+
+int port_input_asio_read(int source, float *out, int frames, int rate)
+{
+#if defined(_WIN32)
+    if (!port_input_asio_has(source) || frames <= 0 || !out)
+        return 0;
+    AsioRing *q = &g_asio.in[source];
+    if (rate <= 0) rate = g_asio.rate;
+    /* an instrument is heard as it is played: what has waited longer than a few buffers is dropped */
+    uint32_t keep = (uint32_t)(g_asio.buffer * 4 + (long)((double)frames * g_asio.rate / rate) + 64);
+    uint32_t have = ring_count(q);
+    if (have > keep) { InterlockedExchangeAdd(&q->r, (LONG)(have - keep)); g_asio.in_rs[source].primed = 0; }
+    double step = (double)g_asio.rate / rate;
+    int got = 0;
+    while (got < frames && resample_pull(q, &g_asio.in_rs[source], 1, step, &out[got])) got++;
+    return got;
+#else
+    (void)source; (void)out; (void)frames; (void)rate;
+    return 0;
+#endif
+}
+
+int port_input_asio_write(const float *stereo, int frames, int rate)
+{
+#if defined(_WIN32)
+    if (!port_input_asio_has(PORT_ASIO_OUTPUT) || frames <= 0 || !stereo)
+        return 0;
+    if (rate <= 0) rate = g_asio.rate;
+    AsioResampler *rs = &g_asio.out_rs;
+    /* up to a third of a second may wait (the runtime keeps its own queue depth, as with any output); past that the
+     * game's frames are dropped */
+    uint32_t room = (uint32_t)(g_asio.rate / 3) * 2;
+    double step = (double)rate / g_asio.rate;
+    int used = 0;
+    if (!rs->primed) {
+        rs->prev[0] = rs->next[0] = stereo[0];
+        rs->prev[1] = rs->next[1] = stereo[1];
+        rs->primed = 1;
+        rs->pos = 0;
+        used = 1;
+    }
+    for (;;) {
+        while (rs->pos >= 1.0 && used < frames) {
+            rs->prev[0] = rs->next[0]; rs->prev[1] = rs->next[1];
+            rs->next[0] = stereo[used * 2]; rs->next[1] = stereo[used * 2 + 1];
+            used++;
+            rs->pos -= 1.0;
+        }
+        if (rs->pos >= 1.0) break;            /* every frame given is used */
+        if (ring_count(&g_asio.out) + 2 > room) break;
+        ring_push(&g_asio.out, rs->prev[0] + (rs->next[0] - rs->prev[0]) * (float)rs->pos);
+        ring_push(&g_asio.out, rs->prev[1] + (rs->next[1] - rs->prev[1]) * (float)rs->pos);
+        rs->pos += step;
+    }
+    return frames;
+#else
+    (void)stereo; (void)frames; (void)rate;
+    return 0;
+#endif
+}
+
+void port_input_asio_pull_s16(void (*pull)(int16_t *stereo, int frames, void *user), int rate, void *user)
+{
+#if defined(_WIN32)
+    g_asio.pull_user = user;
+    g_asio.pull_rate = rate > 0 ? rate : g_asio.rate;
+    MemoryBarrier();
+    g_asio.pull = pull;
+#else
+    (void)pull; (void)rate; (void)user;
+#endif
+}
+
+int port_input_asio_queued(int rate)
+{
+#if defined(_WIN32)
+    if (!port_input_asio_has(PORT_ASIO_OUTPUT)) return 0;
+    if (rate <= 0) rate = g_asio.rate;
+    return (int)((double)(ring_count(&g_asio.out) / 2) * rate / g_asio.rate);
+#else
+    (void)rate;
+    return 0;
+#endif
+}
+
+uint64_t port_input_asio_played(int rate)
+{
+#if defined(_WIN32)
+    if (!port_input_asio_has(PORT_ASIO_OUTPUT)) return 0;
+    if (rate <= 0) rate = g_asio.rate;
+    uint64_t n = (uint64_t)InterlockedCompareExchange64(&g_asio.played, 0, 0);
+    return rate == g_asio.rate ? n : (uint64_t)((double)n * rate / g_asio.rate);
+#else
+    (void)rate;
+    return 0;
+#endif
+}
+
+int port_input_asio_write_s16(const int16_t *pcm, int frames, int channels, int rate)
+{
+    float buf[1024];
+    int done = 0;
+    if (channels < 1 || !pcm) return 0;
+    while (done < frames) {
+        int n = frames - done > 512 ? 512 : frames - done;
+        for (int i = 0; i < n; i++) {
+            const int16_t *f = pcm + (size_t)(done + i) * channels;
+            buf[i * 2] = f[0] / 32768.0f;
+            buf[i * 2 + 1] = (channels > 1 ? f[1] : f[0]) / 32768.0f;
+        }
+        if (!port_input_asio_write(buf, n, rate)) return done;
+        done += n;
+    }
+    return done;
+}
+
+int port_input_asio_driver_count(void)
+{
+#if defined(_WIN32)
+    if (g_asio_driver_count < 0) asio_list_drivers();
+    return g_asio_driver_count;
+#else
+    return 0;
+#endif
+}
+
+const char *port_input_asio_driver_name(int i)
+{
+#if defined(_WIN32)
+    return i >= 0 && i < port_input_asio_driver_count() ? g_asio_drivers[i].name : "";
+#else
+    (void)i;
+    return "";
+#endif
+}

@@ -109,6 +109,48 @@ unsigned port_input_waveout_device(const char *game_dir);
 const wchar_t *port_input_audio_endpoint(const char *game_dir, int input);
 #endif
 
+/* ---------------------------------------------------------------- audio interfaces (ASIO)
+ * A USB / Thunderbolt audio interface with instrument and microphone inputs (Focusrite Scarlett, Behringer UMC,
+ * PreSonus, Steinberg UR, M-Audio, a Real Tone Cable through ASIO4ALL...), opened through its ASIO driver the way
+ * rs_asio (github.com/mdias/rs_asio) does for Rocksmith: low latency, each instrument on its own input channel, and
+ * the game's sound out of the interface's own outputs. Windows; elsewhere nothing is running. Section [asio] of
+ * input.ini (the game's own file over the global one), written by the launcher's Controllers page:
+ *   driver         = <ASIO driver name, as in HKLM\SOFTWARE\ASIO>   ("", "none": no interface)
+ *   instrument1    = 1      input channel of the first instrument (1-based; 0 = none)
+ *   instrument2    = 0      a second instrument (bass, a second guitar)
+ *   mic            = 0      the microphone's input channel
+ *   output         = 1      the game's sound through the interface (outputs output_channel and the next)
+ *   output_channel = 1
+ *   buffer         = 0      samples per buffer (0: the driver's own choice; 64..256 for playing)
+ *   rate           = 48000  asked of the driver (0: as it is set)
+ * A runtime calls port_input_asio_start once; when it returns 1 it reads the inputs at its own rate (resampled
+ * here) and, when port_input_asio_has(PORT_ASIO_OUTPUT), writes its mixed sound there instead of its usual output. */
+enum { PORT_ASIO_INSTRUMENT1 = 0, PORT_ASIO_INSTRUMENT2 = 1, PORT_ASIO_MIC = 2, PORT_ASIO_OUTPUT = 3 };
+/* Opens the chosen interface (game_dir NULL: PORT_INPUT_GAME_DIR). 1 when it runs; again: the same answer. */
+int port_input_asio_start(const char *game_dir);
+void port_input_asio_stop(void);
+int port_input_asio_rate(void);                  /* the interface's sample rate; 0 when not running */
+int port_input_asio_has(int source);             /* PORT_ASIO_*: that input or the output is running */
+const char *port_input_asio_channel_name(int source);   /* the driver's name for the input ("Input 1", "Inst 1") */
+/* Mono samples -1..1 of an input at rate (0: the interface's), oldest first; returns how many there were (up to
+ * frames). Kept short: what the game did not read within a few buffers is dropped, so it stays live. Any one thread. */
+int port_input_asio_read(int source, float *out, int frames, int rate);
+/* The game's sound, interleaved stereo -1..1 at rate (0: the interface's); returns frames taken (0: no output).
+ * Any one thread. The _s16 form takes 16-bit samples, mono or stereo (channels 1 or 2, more: the first two). */
+int port_input_asio_write(const float *stereo, int frames, int rate);
+int port_input_asio_write_s16(const int16_t *pcm, int frames, int channels, int rate);
+/* For a runtime's pacing, as with its usual output: frames written and not yet played, and frames played since the
+ * start (both counted at rate; 0: the interface's). */
+int port_input_asio_queued(int rate);
+/* Or the interface asks for the sound itself (a runtime whose output is pulled by a callback): pull fills frames of
+ * 16-bit stereo at rate, on the driver's thread, as soon as the queue holds less than a buffer. NULL stops it.
+ * Then the runtime does not call port_input_asio_write. */
+void port_input_asio_pull_s16(void (*pull)(int16_t *stereo, int frames, void *user), int rate, void *user);
+uint64_t port_input_asio_played(int rate);
+/* The ASIO drivers installed for this process's width, for listings. */
+int port_input_asio_driver_count(void);
+const char *port_input_asio_driver_name(int i);
+
 #ifdef __cplusplus
 }
 #endif

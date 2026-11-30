@@ -1157,6 +1157,18 @@ bool PS2Runtime::initialize(const char *title)
 #endif
         InitAudioDevice();
         m_audioBackend.setAudioReady(IsAudioDeviceReady());
+#if defined(_WIN32) && defined(PS2X_PORT_INPUT)
+        // An audio interface chosen in the launcher (input.ini [asio]): its ASIO driver asks for the SPU2's sound
+        // itself, on its own thread, the way raylib's stream below would.
+        if (ps2x::iop::spu2Enabled() && port_input_asio_start(nullptr) && port_input_asio_has(PORT_ASIO_OUTPUT))
+        {
+            port_input_asio_pull_s16([](int16_t *buffer, int frames, void *)
+                                     { ps2x::iop::spu2ReadOutput(buffer, static_cast<unsigned int>(frames)); },
+                                     48000, nullptr);
+            std::cerr << "[audio] SPU2 output: the audio interface (ASIO, " << port_input_asio_rate() << " Hz)" << std::endl;
+        }
+        else
+#endif
         if (IsAudioDeviceReady() && ps2x::iop::spu2Enabled())
         {
             // Native SPU2 output (ps2xIOP iop_spu2): 48 kHz stereo pulled by the audio thread.
