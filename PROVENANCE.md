@@ -29,7 +29,7 @@ modules, `sce*` functions) with its own code. That code must be an independent i
 - Functions are recognised in a game by hashes, sizes and relocation layouts computed from the user's files; the
   repository stores those identifiers, not the functions' bytes.
 
-## 3. Game-specific files (`games/`)
+## 3. Game-specific files (kept outside this repository)
 Allowed: configuration (addresses, function names, sizes, hashes of the user's files), notes describing behaviour in
 prose, `handlers.cpp` wrappers that call the locally recompiled function and add host-side logic, patches that write
 a few values (`.pnach`), scripts that run on the user's files. Not allowed: translated or decompiled game code, game
