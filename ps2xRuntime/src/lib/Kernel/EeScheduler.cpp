@@ -42,6 +42,7 @@ static bool insideHandler(const GuestThread *thread)
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <limits>
 #include <iostream>
 #include <stdexcept>
@@ -163,6 +164,7 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
     m_hostEpoch = std::chrono::steady_clock::now();
     m_hostSampleCycles = 0u;
     m_globalCount = 0u;
+    m_iopPendingEeCycles = 0u;
     m_sliceEndCycle = kDefaultTimeSliceCycles;
     m_stopRequested.store(false, std::memory_order_release);
     m_checkpointPending.store(false, std::memory_order_release);
@@ -507,7 +509,11 @@ void EeScheduler::postEvent(EeEvent event)
 
 bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
 {
-    accountCycles(cycles);
+    advanceGuestCycles(cycles);
+    if (m_iopPendingEeCycles >= kIopBatchEeCycles)
+    {
+        flushIopCycles();
+    }
 
     if (m_checkpointPending.load(std::memory_order_acquire) ||
         m_stopRequested.load(std::memory_order_acquire))
@@ -551,6 +557,12 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
 }
 
 void EeScheduler::accountCycles(uint32_t cycles) noexcept
+{
+    advanceGuestCycles(cycles);
+    flushIopCycles();
+}
+
+void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
 {
     // This runs on every guest dispatch, tens of millions of times per second. While run() executes, the charges
     // are collected and applied in batches: clock read, EE timers and IOP cost nothing between batches, and a batch
@@ -630,11 +642,22 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
     }
     m_eeCycle += advance;
     m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(advance);
-    m_runtime.advanceIopEeCycles(advance);
+    m_iopPendingEeCycles += advance;
     if (m_pendingEeTimerInterrupts != 0u)
     {
         m_checkpointPending.store(true, std::memory_order_release);
     }
+}
+
+void EeScheduler::flushIopCycles() noexcept
+{
+    if (m_iopPendingEeCycles == 0u)
+    {
+        return;
+    }
+    const uint64_t pending = m_iopPendingEeCycles;
+    m_iopPendingEeCycles = 0u;
+    m_runtime.advanceIopEeCycles(pending);
 }
 
 bool EeScheduler::isExecutingGuest() const noexcept
@@ -2238,11 +2261,17 @@ void EeScheduler::processDueDeadlines()
         {
             if (scheduled.event.type == EeEventType::VBlankStart)
             {
+                // A vblank that fired more than a period late (the GS or EE fell behind real
+                // time) is re-anchored to now. Chaining from the missed deadline would leave a
+                // backlog of past deadlines that fire back-to-back once the load drops, running
+                // the game faster than real time until the debt is repaid.
+                const auto now = std::chrono::steady_clock::now();
+                const auto hostBase = (now - scheduled.hostDeadline > kVBlankPeriod) ? now : scheduled.hostDeadline;
                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
-                              scheduled.hostDeadline + kVBlankDuration,
+                              hostBase + kVBlankDuration,
                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
                 scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
-                              scheduled.hostDeadline + kVBlankPeriod,
+                              hostBase + kVBlankPeriod,
                               EeEvent{EeEventType::VBlankStart, 0, 0});
             }
             processEvent(scheduled.event);

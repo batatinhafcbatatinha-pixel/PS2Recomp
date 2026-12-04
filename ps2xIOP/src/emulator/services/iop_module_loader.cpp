@@ -1,4 +1,3 @@
-#include <functional>
 #include "iop_module_loader.h"
 
 #include "../core/iop_memory.h"
@@ -321,25 +320,11 @@ namespace ps2x::iop::detail
         return ok;
     }
 
-    bool IopModuleLoader::readElfFromGuest(IopHost &host, uint32_t guestAddress, std::vector<uint8_t> &bytes)
-    {
-        return readElf([&](uint32_t offset, void *destination, size_t size)
-                       { return host.readGuest(guestAddress + offset, destination, size); },
-                       bytes);
-    }
-
-    // sceSifLoadModuleBuffer takes an IOP address: the EE copies the IRX into IOP heap with SIF DMA first (FlatOut 2).
-    bool IopModuleLoader::readElfFromIop(const IopMemory &memory, uint32_t iopAddress, std::vector<uint8_t> &bytes)
-    {
-        return readElf([&](uint32_t offset, void *destination, size_t size)
-                       { return memory.readRam(iopAddress + offset, destination, size); },
-                       bytes);
-    }
-
-    bool IopModuleLoader::readElf(const std::function<bool(uint32_t, void *, size_t)> &read, std::vector<uint8_t> &bytes)
+    template <typename ReadFn>
+    static bool readElfImage(ReadFn &&read, uint32_t address, std::vector<uint8_t> &bytes)
     {
         Elf32Ehdr header{};
-        if (!read(0u, &header, sizeof(header)) || !validElfHeader(header))
+        if (!read(address, &header, sizeof(header)) || !validElfHeader(header))
             return false;
 
         uint64_t required = sizeof(header);
@@ -350,7 +335,7 @@ namespace ps2x::iop::detail
             return false; // Should we log an error here? TODO check later
 
         bytes.resize(static_cast<size_t>(required));
-        if (!read(0u, bytes.data(), bytes.size()))
+        if (!read(address, bytes.data(), bytes.size()))
             return false;
 
         if (header.shnum != 0u && header.shentsize >= sizeof(Elf32Shdr))
@@ -380,13 +365,26 @@ namespace ps2x::iop::detail
             return false;
 
         bytes.resize(static_cast<size_t>(required));
-        return read(0u, bytes.data(), bytes.size());
+        return read(address, bytes.data(), bytes.size());
     }
 
-    IopImageLoadResult IopModuleLoader::load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor)
+    bool IopModuleLoader::readElfFromGuest(IopHost &host, uint32_t guestAddress, std::vector<uint8_t> &bytes)
+    {
+        return readElfImage([&host](uint32_t address, void *destination, size_t size)
+                            { return host.readGuest(address, destination, size); },
+                            guestAddress, bytes);
+    }
+
+    bool IopModuleLoader::readElfFromIopRam(const IopMemory &memory, uint32_t iopAddress, std::vector<uint8_t> &bytes)
+    {
+        return readElfImage([&memory](uint32_t address, void *destination, size_t size)
+                            { return memory.readRam(address, destination, size); },
+                            iopAddress, bytes);
+    }
+
+    IopImageLoadResult IopModuleLoader::load(std::span<const uint8_t> image, IopMemory &memory)
     {
         IopImageLoadResult result;
-        result.nextModuleCursor = moduleCursor;
         if (image.size() < sizeof(Elf32Ehdr))
             return result;
 
@@ -443,23 +441,36 @@ namespace ps2x::iop::detail
         const bool relocate = header.type != ET_EXEC ||
                               maxVaddr > IopMemory::RamSize ||
                               (minVaddr < kModuleLoadBase && minVaddr != 0u);
+        // Releases the arena block if a later step rejects the image.
+        struct Reservation
+        {
+            IopMemory &memory;
+            uint32_t address = 0u;
+            ~Reservation()
+            {
+                if (address != 0u)
+                    (void)memory.freeAllocation(address);
+            }
+        } reservation{memory};
+
         uint32_t base = 0u;
         int64_t delta = 0;
         if (relocate)
         {
-            // Modules come from the same first-fit arena as AllocSysMemory blocks.
             base = memory.allocate(span, 0x100u);
             if (base == 0u)
             {
                 result.error = IopImageLoadError::ArenaExhausted;
                 return result;
             }
+            reservation.address = base;
             delta = static_cast<int64_t>(base) - minVaddr;
-            result.nextModuleCursor = base + span;
         }
         else
         {
             base = minVaddr;
+            // Linked-address images still load when their range is outside the arena or already taken.
+            reservation.address = memory.allocate(span, 4u, base);
         }
 
         if (hasLoad)
@@ -573,6 +584,39 @@ namespace ps2x::iop::detail
         }
 
         result.error = IopImageLoadError::None;
+        result.reserved = reservation.address != 0u;
+        reservation.address = 0u;
         return result;
+    }
+
+    std::vector<uint8_t> IopModuleLoader::buildStartArguments(std::string_view moduleName,
+                                                              std::span<const uint8_t> arguments,
+                                                              uint32_t base,
+                                                              uint32_t &argc)
+    {
+        std::vector<std::string_view> strings{moduleName};
+        // The EE sends "a\0b\0..."; a trailing piece without its NUL still counts as an argument.
+        size_t start = 0u;
+        for (size_t i = 0u; i < arguments.size(); ++i)
+        {
+            if (arguments[i] != 0u)
+                continue;
+            strings.emplace_back(reinterpret_cast<const char *>(arguments.data()) + start, i - start);
+            start = i + 1u;
+        }
+        if (start < arguments.size())
+            strings.emplace_back(reinterpret_cast<const char *>(arguments.data()) + start, arguments.size() - start);
+
+        argc = static_cast<uint32_t>(strings.size());
+        const uint32_t tableBytes = (argc + 1u) * 4u;
+        std::vector<uint8_t> block(tableBytes, 0u);
+        for (uint32_t i = 0; i < argc; ++i)
+        {
+            const uint32_t pointer = base + static_cast<uint32_t>(block.size());
+            std::memcpy(block.data() + i * 4u, &pointer, sizeof(pointer));
+            block.insert(block.end(), strings[i].begin(), strings[i].end());
+            block.push_back(0u);
+        }
+        return block;
     }
 }

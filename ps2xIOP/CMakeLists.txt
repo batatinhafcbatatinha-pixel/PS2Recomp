@@ -13,16 +13,19 @@ add_library(ps2_iop STATIC
     src/emulator/core/iop_cpu.cpp
     src/emulator/core/iop_kernel.cpp
     src/emulator/core/iop_memory.cpp
+    src/emulator/core/iop_sio2.cpp
     src/emulator/core/iop_spu2.cpp
     src/emulator/services/iop_module_loader.cpp
     src/emulator/services/iop_rpc.cpp
     src/emulator/imports/iop_cdvd.cpp
+    src/emulator/imports/iop_dmacman.cpp
     src/emulator/imports/iop_heaplib.cpp
     src/emulator/imports/iop_imports.cpp
     src/emulator/imports/iop_intrman.cpp
     src/emulator/imports/iop_ioman.cpp
     src/emulator/imports/iop_loadcore.cpp
     src/emulator/imports/iop_stdio.cpp
+    src/emulator/imports/iop_format.cpp
     src/emulator/imports/iop_sysclib.cpp
     src/emulator/imports/iop_sysmem.cpp
     src/emulator/imports/iop_timrman.cpp
@@ -49,6 +52,8 @@ if(PS2X_IOP_BUILD_TESTS)
     add_executable(ps2_iop_emulator_tests tests/iop_emulator_tests.cpp)
     target_link_libraries(ps2_iop_emulator_tests PRIVATE ps2_iop)
     add_test(NAME ps2_iop_emulator_tests COMMAND ps2_iop_emulator_tests)
+    # The callback smoke test advances only 4096 EE cycles; retain realistic drive timing in the runtime.
+    set_tests_properties(ps2_iop_emulator_tests PROPERTIES ENVIRONMENT "PS2X_IOP_CD_INSTANT=1")
 
     add_executable(ps2_iop_import_tests tests/iop_import_tests.cpp)
     target_link_libraries(ps2_iop_import_tests PRIVATE ps2_iop)
@@ -63,6 +68,11 @@ if(PS2X_IOP_BUILD_TESTS)
     target_link_libraries(ps2_iop_import_version_tests PRIVATE ps2_iop)
     target_include_directories(ps2_iop_import_version_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME ps2_iop_import_version_tests COMMAND ps2_iop_import_version_tests)
+
+    add_executable(ps2_iop_spu2_tests tests/iop_spu2_tests.cpp)
+    target_link_libraries(ps2_iop_spu2_tests PRIVATE ps2_iop)
+    target_include_directories(ps2_iop_spu2_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME ps2_iop_spu2_tests COMMAND ps2_iop_spu2_tests)
 
 endif()
 

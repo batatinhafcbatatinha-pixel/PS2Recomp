@@ -17,6 +17,16 @@ namespace ps2_stubs
         constexpr int32_t kPadStateStable = 6;
         constexpr size_t kPadPortCount = 2;
         constexpr size_t kPadSlotCount = 1;
+        // libpad2 (scePad2*) talks to dbcman on the IOP; these handlers serve its sockets from the
+        // same host input as libpad.
+        constexpr int32_t kPad2StateNoLink = 0;
+        constexpr int32_t kPad2StateStable = 1;
+        constexpr int32_t kPad2ReadSize = 18;          // buttons, four sticks, twelve pressures
+        constexpr int32_t kPad2ButtonProfileSize = 4;  // one bit per DualShock 2 input
+        constexpr size_t kPad2SocketCount = 8;
+        // libvib: a DualShock 2 has a small on/off motor and a large variable one.
+        constexpr uint8_t kVibDualShock2Profile = 0x03;
+        constexpr int32_t kVibProfileSize = 1;
 
         constexpr uint16_t kPadBtnSelect = 1u << 0;
         constexpr uint16_t kPadBtnL3 = 1u << 1;
@@ -68,6 +78,14 @@ namespace ps2_stubs
         bool g_padOverrideEnabled = false;
         PadInputState g_padOverrideState{};
         PadPortState g_padPorts[kPadPortCount]{};
+
+        struct Pad2Socket
+        {
+            bool open = false;
+            int port = 0;
+            int slot = 0;
+        };
+        Pad2Socket g_pad2Sockets[kPad2SocketCount]{};
         int g_padReadLogCount = 0;
 
         uint8_t axisToByte(float axis)
@@ -834,6 +852,41 @@ namespace ps2_stubs
         setReturnS32(ctx, 0);
     }
 
+    namespace
+    {
+        int pad2SocketPort(int socket);
+    }
+
+    void sceVibGetProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)runtime;
+        // Games size the actuator data they send from this return value, so it must never be negative
+        // garbage: a failed dbcman RPC here makes sceVibSetActParam overrun its stack buffer.
+        const uint32_t index = getRegU32(ctx, 4);
+        uint8_t *profile = getMemPtr(rdram, getRegU32(ctx, 5));
+        {
+            std::lock_guard<std::mutex> lock(g_padStateMutex);
+            if (pad2SocketPort(static_cast<int>(index)) < 0 || !profile)
+            {
+                setReturnS32(ctx, 0);
+                return;
+            }
+        }
+        profile[0] = kVibDualShock2Profile;
+        setReturnS32(ctx, kVibProfileSize);
+    }
+
+    void sceVibSetActParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)rdram;
+        (void)runtime;
+        // No host rumble yet; accept the motor values so the game's actuator updates succeed.
+        const uint32_t index = getRegU32(ctx, 4);
+        std::lock_guard<std::mutex> lock(g_padStateMutex);
+        const bool open = pad2SocketPort(static_cast<int>(index)) >= 0;
+        setReturnS32(ctx, open ? 1 : 0);
+    }
+
     PadDebugSnapshot getPadDebugSnapshot()
     {
         PadDebugSnapshot snapshot{};
@@ -1001,6 +1054,21 @@ namespace ps2_stubs
         const int port = pad2SocketPort(static_cast<int>(getRegU32(ctx, 4)));
         PadInputState state;
         setReturnS32(ctx, port >= 0 && pad2HostInput(port, runtime, state) ? 1 : 0);
+    }
+
+    // scePad2GetButtonProfile(socket, profile): a DualShock 2 has every input, 4 bytes of set bits; 0 for a closed socket.
+    void scePad2GetButtonProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)runtime;
+        const int socket = static_cast<int32_t>(getRegU32(ctx, 4));
+        uint8_t *profile = getMemPtr(rdram, getRegU32(ctx, 5));
+        if (pad2SocketPort(socket) < 0 || !profile)
+        {
+            setReturnS32(ctx, 0);
+            return;
+        }
+        std::memset(profile, 0xFF, 4);
+        setReturnS32(ctx, 4);
     }
 
     // scePad2Read(socket, data): returns the number of bytes written, -1 without a controller.

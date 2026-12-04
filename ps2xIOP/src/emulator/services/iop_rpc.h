@@ -58,6 +58,8 @@ namespace ps2x::iop::detail
         void removeServersInRange(uint32_t base, uint32_t size);
 
         [[nodiscard]] bool hasServer(uint32_t sid) const noexcept;
+        // Priority of the thread that registered the server, or -1 if it was registered outside a thread.
+        [[nodiscard]] int serverPriority(uint32_t sid) const noexcept;
         [[nodiscard]] size_t serverCount() const noexcept { return m_servers.size(); }
         // EE -> IOP SIF command: SET_SREG updates the IOP software registers; other ids go to the handler an IRX
         // registered with sceSifAddCmdHandler. Returns the handler call to run (packet copied to IOP RAM), if any.
@@ -76,6 +78,7 @@ namespace ps2x::iop::detail
             uint32_t callbackBuffer = 0;
             uint32_t queue = 0;
             int thread = 0; // registering thread: the handler runs as this thread
+            int priority = -1;
         };
 
         IopHost &m_host;

@@ -1,5 +1,7 @@
 include(CheckIPOSupported)
 
+option(PS2X_ENABLE_LTO "Link Release targets with interprocedural optimization" ON)
+
 check_ipo_supported(RESULT IPO_SUPPORTED OUTPUT IPO_ERROR)
 
 # LTCG over the full recompiled game needs >10 GB RAM and hours single-threaded.
@@ -28,7 +30,7 @@ function(EnableFastReleaseMode TargetName)
             >
         )
 
-        if(PS2X_ENABLE_LTCG)
+        if(PS2X_ENABLE_LTCG AND PS2X_ENABLE_LTO)
             target_compile_options(${TargetName} PRIVATE $<$<CONFIG:Release>:/GL>)
             target_link_options(${TargetName} PRIVATE $<$<CONFIG:Release>:/LTCG>)
         endif()
@@ -47,7 +49,7 @@ function(EnableFastReleaseMode TargetName)
         endif()
     endif()
 
-    if(NOT PS2X_ENABLE_LTCG)
+    if(NOT PS2X_ENABLE_LTCG OR NOT PS2X_ENABLE_LTO)
         set_property(TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE FALSE)
     elseif(IPO_SUPPORTED)
         set_property(TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)

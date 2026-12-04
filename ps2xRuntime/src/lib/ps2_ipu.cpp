@@ -1,761 +1,1140 @@
-// EE Image Processing Unit: intra-picture MPEG decoding (IDEC) and the bitstream commands around it.
-// Tables are the MPEG-1/2 ones (ISO/IEC 13818-2 annex B); colour conversion uses the IPU's BT.601 studio-range
-// matrix. Commands the games seen so far do not use (BDEC, VDEC, CSC, PACK) finish at once and are logged.
 #include "runtime/ps2_ipu.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <vector>
-#include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <iterator>
 
 namespace
 {
-    struct Vlc
+    enum : uint32_t
     {
-        const char *code;
-        int a, b; // value(s): run/level, size, increment...
+        kCmdBclr = 0x0,
+        kCmdIdec = 0x1,
+        kCmdBdec = 0x2,
+        kCmdVdec = 0x3,
+        kCmdFdec = 0x4,
+        kCmdSetiq = 0x5,
+        kCmdSetvq = 0x6,
+        kCmdCsc = 0x7,
+        kCmdPack = 0x8,
+        kCmdSetth = 0x9,
     };
 
-    // B.1 macroblock_address_increment (escape and stuffing handled separately).
-    const Vlc kMbai[] = {
-        {"1", 1, 0}, {"011", 2, 0}, {"010", 3, 0}, {"0011", 4, 0}, {"0010", 5, 0}, {"00011", 6, 0}, {"00010", 7, 0},
-        {"0000111", 8, 0}, {"0000110", 9, 0}, {"00001011", 10, 0}, {"00001010", 11, 0}, {"00001001", 12, 0},
-        {"00001000", 13, 0}, {"00000111", 14, 0}, {"00000110", 15, 0}, {"0000010111", 16, 0}, {"0000010110", 17, 0},
-        {"0000010101", 18, 0}, {"0000010100", 19, 0}, {"0000010011", 20, 0}, {"0000010010", 21, 0},
-        {"00000100011", 22, 0}, {"00000100010", 23, 0}, {"00000100001", 24, 0}, {"00000100000", 25, 0},
-        {"00000011111", 26, 0}, {"00000011110", 27, 0}, {"00000011101", 28, 0}, {"00000011100", 29, 0},
-        {"00000011011", 30, 0}, {"00000011010", 31, 0}, {"00000011001", 32, 0}, {"00000011000", 33, 0},
-    };
-    // B.12 / B.13 dct_dc_size.
-    const Vlc kDcLum[] = {{"100", 0, 0}, {"00", 1, 0}, {"01", 2, 0}, {"101", 3, 0}, {"110", 4, 0}, {"1110", 5, 0},
-                          {"11110", 6, 0}, {"111110", 7, 0}, {"1111110", 8, 0}, {"11111110", 9, 0},
-                          {"111111110", 10, 0}, {"111111111", 11, 0}};
-    const Vlc kDcChr[] = {{"00", 0, 0}, {"01", 1, 0}, {"10", 2, 0}, {"110", 3, 0}, {"1110", 4, 0}, {"11110", 5, 0},
-                          {"111110", 6, 0}, {"1111110", 7, 0}, {"11111110", 8, 0}, {"111111110", 9, 0},
-                          {"1111111110", 10, 0}, {"1111111111", 11, 0}};
-    // B.14 DCT coefficients, table zero: (run, level), sign bit follows. run -1 = EOB, run -2 = escape.
-    const Vlc kCoef0[] = {
-        {"10", -1, 0}, {"000001", -2, 0},
-        {"11", 0, 1}, {"011", 1, 1}, {"0100", 0, 2}, {"0101", 2, 1}, {"00101", 0, 3}, {"00111", 3, 1},
-        {"00110", 4, 1}, {"000110", 1, 2}, {"000111", 5, 1}, {"000101", 6, 1}, {"000100", 7, 1}, {"0000110", 0, 4},
-        {"0000100", 2, 2}, {"0000111", 8, 1}, {"0000101", 9, 1}, {"00100110", 0, 5}, {"00100001", 0, 6},
-        {"00100101", 1, 3}, {"00100100", 3, 2}, {"00100111", 10, 1}, {"00100011", 11, 1}, {"00100010", 12, 1},
-        {"00100000", 13, 1}, {"0000001010", 0, 7}, {"0000001100", 1, 4}, {"0000001011", 2, 3}, {"0000001111", 4, 2},
-        {"0000001001", 5, 2}, {"0000001110", 14, 1}, {"0000001101", 15, 1}, {"0000001000", 16, 1},
-        {"000000011101", 0, 8}, {"000000011000", 0, 9}, {"000000010011", 0, 10}, {"000000010000", 0, 11},
-        {"000000011011", 1, 5}, {"000000010100", 2, 4}, {"000000011100", 3, 3}, {"000000010010", 4, 3},
-        {"000000011110", 6, 2}, {"000000010101", 7, 2}, {"000000010001", 8, 2}, {"000000011111", 17, 1},
-        {"000000011010", 18, 1}, {"000000011001", 19, 1}, {"000000010111", 20, 1}, {"000000010110", 21, 1},
-        {"0000000011010", 0, 12}, {"0000000011001", 0, 13}, {"0000000011000", 0, 14}, {"0000000010111", 0, 15},
-        {"0000000010110", 1, 6}, {"0000000010101", 1, 7}, {"0000000010100", 2, 5}, {"0000000010011", 3, 4},
-        {"0000000010010", 5, 3}, {"0000000010001", 9, 2}, {"0000000010000", 10, 2}, {"0000000011111", 22, 1},
-        {"0000000011110", 23, 1}, {"0000000011101", 24, 1}, {"0000000011100", 25, 1}, {"0000000011011", 26, 1},
-        {"00000000011111", 0, 16}, {"00000000011110", 0, 17}, {"00000000011101", 0, 18}, {"00000000011100", 0, 19},
-        {"00000000011011", 0, 20}, {"00000000011010", 0, 21}, {"00000000011001", 0, 22}, {"00000000011000", 0, 23},
-        {"00000000010111", 0, 24}, {"00000000010110", 0, 25}, {"00000000010101", 0, 26}, {"00000000010100", 0, 27},
-        {"00000000010011", 0, 28}, {"00000000010010", 0, 29}, {"00000000010001", 0, 30}, {"00000000010000", 0, 31},
-        {"000000000011000", 0, 32}, {"000000000010111", 0, 33}, {"000000000010110", 0, 34},
-        {"000000000010101", 0, 35}, {"000000000010100", 0, 36}, {"000000000010011", 0, 37},
-        {"000000000010010", 0, 38}, {"000000000010001", 0, 39}, {"000000000010000", 0, 40},
-        {"000000000011111", 1, 8}, {"000000000011110", 1, 9}, {"000000000011101", 1, 10},
-        {"000000000011100", 1, 11}, {"000000000011011", 1, 12}, {"000000000011010", 1, 13},
-        {"000000000011001", 1, 14}, {"0000000000010011", 1, 15}, {"0000000000010010", 1, 16},
-        {"0000000000010001", 1, 17}, {"0000000000010000", 1, 18}, {"0000000000010100", 6, 3},
-        {"0000000000011010", 11, 2}, {"0000000000011001", 12, 2}, {"0000000000011000", 13, 2},
-        {"0000000000010111", 14, 2}, {"0000000000010110", 15, 2}, {"0000000000010101", 16, 2},
-        {"0000000000011111", 27, 1}, {"0000000000011110", 28, 1}, {"0000000000011101", 29, 1},
-        {"0000000000011100", 30, 1}, {"0000000000011011", 31, 1},
-    };
+    constexpr uint32_t kCtrlEcd = 1u << 14;
+    constexpr uint32_t kCtrlScd = 1u << 15;
+    constexpr uint32_t kCtrlRst = 1u << 30;
+    constexpr uint32_t kCtrlBusy = 1u << 31;
+    // IDP, AS, IVF, QST, MP1, PCT and the reset request are software-writable.
+    // RST is a write-only strobe: libmpeg read-modify-writes CTRL, so echoing RST would reset the IPU every time.
+    constexpr uint32_t kCtrlWritable = (3u << 16) | (1u << 20) | (1u << 21) | (1u << 22) | (1u << 23) | (7u << 24);
+    constexpr size_t kFifoBytes = 8u * 16u;
 
-    // B.15 DCT coefficients, table one (intra_vlc_format = 1); long codes are shared with table zero.
-    const Vlc kCoef1[] = {
-        {"0110", -1, 0}, {"000001", -2, 0}, {"10", 0, 1}, {"010", 1, 1}, {"110", 0, 2}, {"00101", 2, 1},
-        {"0111", 0, 3}, {"00111", 3, 1}, {"000110", 4, 1}, {"00110", 1, 2}, {"000111", 5, 1}, {"0000110", 6, 1},
-        {"0000100", 7, 1}, {"11100", 0, 4}, {"0000111", 2, 2}, {"0000101", 8, 1}, {"1111000", 9, 1},
-        {"11101", 0, 5}, {"000101", 0, 6}, {"1111001", 1, 3}, {"00100110", 3, 2}, {"1111010", 10, 1},
-        {"00100001", 11, 1}, {"00100101", 12, 1}, {"00100100", 13, 1}, {"000100", 0, 7}, {"00100111", 1, 4},
-        {"11111100", 2, 3}, {"11111101", 4, 2}, {"000000100", 5, 2}, {"000000101", 14, 1}, {"000000111", 15, 1},
-        {"0000001101", 16, 1}, {"1111011", 0, 8}, {"1111100", 0, 9}, {"00100011", 0, 10}, {"00100010", 0, 11},
-        {"00100000", 1, 5}, {"0000001100", 2, 4}, {"11111010", 0, 12}, {"11111011", 0, 13}, {"11111110", 0, 14},
-        {"11111111", 0, 15}, {"000000011100", 3, 3}, {"000000010010", 4, 3}, {"000000011110", 6, 2},
-        {"000000010101", 7, 2}, {"000000010001", 8, 2}, {"000000011111", 17, 1}, {"000000011010", 18, 1},
-        {"000000011001", 19, 1}, {"000000010111", 20, 1}, {"000000010110", 21, 1}, {"0000000010110", 1, 6},
-        {"0000000010101", 1, 7}, {"0000000010100", 2, 5}, {"0000000010011", 3, 4}, {"0000000010010", 5, 3},
-        {"0000000010001", 9, 2}, {"0000000010000", 10, 2}, {"0000000011111", 22, 1}, {"0000000011110", 23, 1},
-        {"0000000011101", 24, 1}, {"0000000011100", 25, 1}, {"0000000011011", 26, 1}, {"00000000011111", 0, 16},
-        {"00000000011110", 0, 17}, {"00000000011101", 0, 18}, {"00000000011100", 0, 19},
-        {"00000000011011", 0, 20}, {"00000000011010", 0, 21}, {"00000000011001", 0, 22},
-        {"00000000011000", 0, 23}, {"00000000010111", 0, 24}, {"00000000010110", 0, 25},
-        {"00000000010101", 0, 26}, {"00000000010100", 0, 27}, {"00000000010011", 0, 28},
-        {"00000000010010", 0, 29}, {"00000000010001", 0, 30}, {"00000000010000", 0, 31},
-        {"000000000011000", 0, 32}, {"000000000010111", 0, 33}, {"000000000010110", 0, 34},
-        {"000000000010101", 0, 35}, {"000000000010100", 0, 36}, {"000000000010011", 0, 37},
-        {"000000000010010", 0, 38}, {"000000000010001", 0, 39}, {"000000000010000", 0, 40},
-        {"000000000011111", 1, 8}, {"000000000011110", 1, 9}, {"000000000011101", 1, 10},
-        {"000000000011100", 1, 11}, {"000000000011011", 1, 12}, {"000000000011010", 1, 13},
-        {"000000000011001", 1, 14}, {"0000000000010011", 1, 15}, {"0000000000010010", 1, 16},
-        {"0000000000010001", 1, 17}, {"0000000000010000", 1, 18}, {"0000000000010100", 6, 3},
-        {"0000000000011010", 11, 2}, {"0000000000011001", 12, 2}, {"0000000000011000", 13, 2},
-        {"0000000000010111", 14, 2}, {"0000000000010110", 15, 2}, {"0000000000010101", 16, 2},
-        {"0000000000011111", 27, 1}, {"0000000000011110", 28, 1}, {"0000000000011101", 29, 1},
-        {"0000000000011100", 30, 1}, {"0000000000011011", 31, 1},
+    constexpr uint8_t kZigzag[64] = {
+        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+        12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+        58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
+
+    constexpr uint8_t kAlternateScan[64] = {
+        0, 8, 16, 24, 1, 9, 2, 10, 17, 25, 32, 40, 48, 56, 57, 49,
+        41, 33, 26, 18, 3, 11, 4, 12, 19, 27, 34, 42, 50, 58, 35, 43,
+        51, 59, 20, 28, 5, 13, 6, 14, 21, 29, 36, 44, 52, 60, 37, 45,
+        53, 61, 22, 30, 7, 15, 23, 31, 38, 46, 54, 62, 39, 47, 55, 63};
+
+    constexpr uint8_t kNonLinearQuantizer[32] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22,
+        24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96, 104, 112};
+
+    // ISO/IEC 13818-2 tables B.12-B.15 (codes, lengths, run/level) as published in FFmpeg's mpeg12data.c.
+    constexpr uint16_t kDcLumaCode[12] = {0x4, 0x0, 0x1, 0x5, 0x6, 0xe, 0x1e, 0x3e, 0x7e, 0xfe, 0x1fe, 0x1ff};
+    constexpr uint8_t kDcLumaBits[12] = {3, 2, 2, 3, 3, 4, 5, 6, 7, 8, 9, 9};
+    constexpr uint16_t kDcChromaCode[12] = {0x0, 0x1, 0x2, 0x6, 0xe, 0x1e, 0x3e, 0x7e, 0xfe, 0x1fe, 0x3fe, 0x3ff};
+    constexpr uint8_t kDcChromaBits[12] = {2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10};
+
+    constexpr int kRunLevelCount = 111;
+    constexpr uint16_t kTableZero[kRunLevelCount + 2][2] = {
+        {0x3, 2}, {0x4, 4}, {0x5, 5}, {0x6, 7}, {0x26, 8}, {0x21, 8}, {0xa, 10}, {0x1d, 12},
+        {0x18, 12}, {0x13, 12}, {0x10, 12}, {0x1a, 13}, {0x19, 13}, {0x18, 13}, {0x17, 13}, {0x1f, 14},
+        {0x1e, 14}, {0x1d, 14}, {0x1c, 14}, {0x1b, 14}, {0x1a, 14}, {0x19, 14}, {0x18, 14}, {0x17, 14},
+        {0x16, 14}, {0x15, 14}, {0x14, 14}, {0x13, 14}, {0x12, 14}, {0x11, 14}, {0x10, 14}, {0x18, 15},
+        {0x17, 15}, {0x16, 15}, {0x15, 15}, {0x14, 15}, {0x13, 15}, {0x12, 15}, {0x11, 15}, {0x10, 15},
+        {0x3, 3}, {0x6, 6}, {0x25, 8}, {0xc, 10}, {0x1b, 12}, {0x16, 13}, {0x15, 13}, {0x1f, 15},
+        {0x1e, 15}, {0x1d, 15}, {0x1c, 15}, {0x1b, 15}, {0x1a, 15}, {0x19, 15}, {0x13, 16}, {0x12, 16},
+        {0x11, 16}, {0x10, 16}, {0x5, 4}, {0x4, 7}, {0xb, 10}, {0x14, 12}, {0x14, 13}, {0x7, 5},
+        {0x24, 8}, {0x1c, 12}, {0x13, 13}, {0x6, 5}, {0xf, 10}, {0x12, 12}, {0x7, 6}, {0x9, 10},
+        {0x12, 13}, {0x5, 6}, {0x1e, 12}, {0x14, 16}, {0x4, 6}, {0x15, 12}, {0x7, 7}, {0x11, 12},
+        {0x5, 7}, {0x11, 13}, {0x27, 8}, {0x10, 13}, {0x23, 8}, {0x1a, 16}, {0x22, 8}, {0x19, 16},
+        {0x20, 8}, {0x18, 16}, {0xe, 10}, {0x17, 16}, {0xd, 10}, {0x16, 16}, {0x8, 10}, {0x15, 16},
+        {0x1f, 12}, {0x1a, 12}, {0x19, 12}, {0x17, 12}, {0x16, 12}, {0x1f, 13}, {0x1e, 13}, {0x1d, 13},
+        {0x1c, 13}, {0x1b, 13}, {0x1f, 16}, {0x1e, 16}, {0x1d, 16}, {0x1c, 16}, {0x1b, 16},
+        {0x1, 6}, // escape
+        {0x2, 2}, // end of block
     };
+    constexpr uint16_t kTableOne[kRunLevelCount + 2][2] = {
+        {0x02, 2}, {0x06, 3}, {0x07, 4}, {0x1c, 5}, {0x1d, 5}, {0x05, 6}, {0x04, 6}, {0x7b, 7},
+        {0x7c, 7}, {0x23, 8}, {0x22, 8}, {0xfa, 8}, {0xfb, 8}, {0xfe, 8}, {0xff, 8}, {0x1f, 14},
+        {0x1e, 14}, {0x1d, 14}, {0x1c, 14}, {0x1b, 14}, {0x1a, 14}, {0x19, 14}, {0x18, 14}, {0x17, 14},
+        {0x16, 14}, {0x15, 14}, {0x14, 14}, {0x13, 14}, {0x12, 14}, {0x11, 14}, {0x10, 14}, {0x18, 15},
+        {0x17, 15}, {0x16, 15}, {0x15, 15}, {0x14, 15}, {0x13, 15}, {0x12, 15}, {0x11, 15}, {0x10, 15},
+        {0x02, 3}, {0x06, 5}, {0x79, 7}, {0x27, 8}, {0x20, 8}, {0x16, 13}, {0x15, 13}, {0x1f, 15},
+        {0x1e, 15}, {0x1d, 15}, {0x1c, 15}, {0x1b, 15}, {0x1a, 15}, {0x19, 15}, {0x13, 16}, {0x12, 16},
+        {0x11, 16}, {0x10, 16}, {0x05, 5}, {0x07, 7}, {0xfc, 8}, {0x0c, 10}, {0x14, 13}, {0x07, 5},
+        {0x26, 8}, {0x1c, 12}, {0x13, 13}, {0x06, 6}, {0xfd, 8}, {0x12, 12}, {0x07, 6}, {0x04, 9},
+        {0x12, 13}, {0x06, 7}, {0x1e, 12}, {0x14, 16}, {0x04, 7}, {0x15, 12}, {0x05, 7}, {0x11, 12},
+        {0x78, 7}, {0x11, 13}, {0x7a, 7}, {0x10, 13}, {0x21, 8}, {0x1a, 16}, {0x25, 8}, {0x19, 16},
+        {0x24, 8}, {0x18, 16}, {0x05, 9}, {0x17, 16}, {0x07, 9}, {0x16, 16}, {0x0d, 10}, {0x15, 16},
+        {0x1f, 12}, {0x1a, 12}, {0x19, 12}, {0x17, 12}, {0x16, 12}, {0x1f, 13}, {0x1e, 13}, {0x1d, 13},
+        {0x1c, 13}, {0x1b, 13}, {0x1f, 16}, {0x1e, 16}, {0x1d, 16}, {0x1c, 16}, {0x1b, 16},
+        {0x01, 6}, // escape
+        {0x06, 4}, // end of block
+    };
+    constexpr int8_t kLevel[kRunLevelCount] = {
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+        33, 34, 35, 36, 37, 38, 39, 40, 1, 2, 3, 4, 5, 6, 7, 8,
+        9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 1, 2, 3, 4, 5, 1,
+        2, 3, 4, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 1, 2,
+        1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+    constexpr int8_t kRun[kRunLevelCount] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3,
+        3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 8, 8,
+        9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16,
+        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+    // macroblock_address_increment 1..33, then escape (+33) and stuffing.
+    constexpr uint8_t kMbaCode[35][2] = {
+        {0x1, 1}, {0x3, 3}, {0x2, 3}, {0x3, 4}, {0x2, 4}, {0x3, 5}, {0x2, 5}, {0x7, 7},
+        {0x6, 7}, {0xb, 8}, {0xa, 8}, {0x9, 8}, {0x8, 8}, {0x7, 8}, {0x6, 8}, {0x17, 10},
+        {0x16, 10}, {0x15, 10}, {0x14, 10}, {0x13, 10}, {0x12, 10}, {0x23, 11}, {0x22, 11}, {0x21, 11},
+        {0x20, 11}, {0x1f, 11}, {0x1e, 11}, {0x1d, 11}, {0x1c, 11}, {0x1b, 11}, {0x1a, 11}, {0x19, 11},
+        {0x18, 11}, {0x8, 11}, {0xf, 11}};
 
-    const uint8_t kZigzag[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,
-                                 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6,  7,  14, 21, 28,
-                                 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
-                                 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
-    const uint8_t kAlternate[64] = {0,  8,  16, 24, 1,  9,  2,  10, 17, 25, 32, 40, 48, 56, 57, 49,
-                                    41, 33, 26, 18, 3,  11, 4,  12, 19, 27, 34, 42, 50, 58, 35, 43,
-                                    51, 59, 20, 28, 5,  13, 6,  14, 21, 29, 36, 44, 52, 60, 37, 45,
-                                    53, 61, 22, 30, 7,  15, 23, 31, 38, 46, 54, 62, 39, 47, 55, 63};
-    const int kNonLinearQ[32] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  10, 12, 14, 16, 18,  20,  22,
-                                 24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96, 104, 112};
-
-    // VLC lookup: per code length, the codes of that length.
-    struct VlcTable
+    // coded_block_pattern (table B.9), indexed by pattern value, as published in FFmpeg's mpeg12data.c.
+    constexpr uint8_t kCbpCode[64][2] = {
+        {0x1, 9}, {0xb, 5}, {0x9, 5}, {0xd, 6}, {0xd, 4}, {0x17, 7}, {0x13, 7}, {0x1f, 8},
+        {0xc, 4}, {0x16, 7}, {0x12, 7}, {0x1e, 8}, {0x13, 5}, {0x1b, 8}, {0x17, 8}, {0x13, 8},
+        {0xb, 4}, {0x15, 7}, {0x11, 7}, {0x1d, 8}, {0x11, 5}, {0x19, 8}, {0x15, 8}, {0x11, 8},
+        {0xf, 6}, {0xf, 8}, {0xd, 8}, {0x3, 9}, {0xf, 5}, {0xb, 8}, {0x7, 8}, {0x7, 9},
+        {0xa, 4}, {0x14, 7}, {0x10, 7}, {0x1c, 8}, {0xe, 6}, {0xe, 8}, {0xc, 8}, {0x2, 9},
+        {0x10, 5}, {0x18, 8}, {0x14, 8}, {0x10, 8}, {0xe, 5}, {0xa, 8}, {0x6, 8}, {0x6, 9},
+        {0x12, 5}, {0x1a, 8}, {0x16, 8}, {0x12, 8}, {0xd, 5}, {0x9, 8}, {0x5, 8}, {0x5, 9},
+        {0xc, 5}, {0x8, 8}, {0x4, 8}, {0x4, 9}, {0x7, 3}, {0xa, 5}, {0x8, 5}, {0xc, 6}};
+    // motion_code magnitudes 1..16 (table B.10); 0 is the single bit '1'. A sign bit follows non-zero codes.
+    constexpr uint8_t kMotionCode[17][2] = {
+        {0x1, 1}, {0x1, 2}, {0x1, 3}, {0x1, 4}, {0x3, 6}, {0x5, 7}, {0x4, 7}, {0x3, 7}, {0xb, 9},
+        {0xa, 9}, {0x9, 9}, {0x11, 10}, {0x10, 10}, {0xf, 10}, {0xe, 10}, {0xd, 10}, {0xc, 10}};
+    // macroblock_type flags as VDEC reports them: quant 0x10, forward 0x08, backward 0x04, pattern 0x02, intra 0x01.
+    struct MacroblockTypeCode
     {
-        struct Entry { uint32_t code; int a, b; };
-        std::vector<Entry> byLength[18];
-        template <size_t N>
-        explicit VlcTable(const Vlc (&src)[N])
+        uint8_t code;
+        uint8_t length;
+        uint8_t flags;
+    };
+    constexpr MacroblockTypeCode kMbTypeI[] = {{0x1, 1, 0x01}, {0x1, 2, 0x11}};
+    constexpr MacroblockTypeCode kMbTypeP[] = {{0x1, 1, 0x0A}, {0x1, 2, 0x02}, {0x1, 3, 0x08}, {0x3, 5, 0x01},
+                                               {0x2, 5, 0x1A}, {0x1, 5, 0x12}, {0x1, 6, 0x11}};
+    constexpr MacroblockTypeCode kMbTypeB[] = {{0x2, 2, 0x0C}, {0x3, 2, 0x0E}, {0x2, 3, 0x04}, {0x3, 3, 0x06},
+                                               {0x2, 4, 0x08}, {0x3, 4, 0x0A}, {0x3, 5, 0x01}, {0x2, 5, 0x1E},
+                                               {0x3, 6, 0x1A}, {0x2, 6, 0x16}, {0x1, 6, 0x11}};
+    constexpr MacroblockTypeCode kMbTypeD[] = {{0x1, 1, 0x01}};
+
+    enum class DctKind : uint8_t
+    {
+        Invalid,
+        RunLevel,
+        Escape,
+        EndOfBlock
+    };
+
+    struct DctEntry
+    {
+        DctKind kind = DctKind::Invalid;
+        uint8_t length = 0;
+        uint8_t run = 0;
+        uint8_t level = 0;
+    };
+
+    struct ShortEntry
+    {
+        uint8_t length = 0;
+        uint8_t value = 0;
+    };
+
+    struct Tables
+    {
+        std::vector<DctEntry> dct[2];
+        std::array<ShortEntry, 1024> dcLuma{};
+        std::array<ShortEntry, 1024> dcChroma{};
+        std::array<ShortEntry, 2048> mba{};
+        std::array<ShortEntry, 512> cbp{};
+        std::array<ShortEntry, 1024> motion{};
+        std::array<ShortEntry, 64> mbType[4]{};
+        double cosine[8][8]{};
+
+        Tables()
         {
-            for (const Vlc &v : src)
+            for (int table = 0; table < 2; ++table)
             {
-                const size_t len = std::strlen(v.code);
-                uint32_t code = 0;
-                for (size_t i = 0; i < len; ++i)
-                    code = (code << 1u) | static_cast<uint32_t>(v.code[i] == '1');
-                byLength[len].push_back({code, v.a, v.b});
+                const auto &codes = table == 0 ? kTableZero : kTableOne;
+                dct[table].assign(1u << 16, DctEntry{});
+                for (int i = 0; i < kRunLevelCount + 2; ++i)
+                {
+                    DctEntry entry;
+                    entry.length = static_cast<uint8_t>(codes[i][1]);
+                    if (i < kRunLevelCount)
+                    {
+                        entry.kind = DctKind::RunLevel;
+                        entry.run = static_cast<uint8_t>(kRun[i]);
+                        entry.level = static_cast<uint8_t>(kLevel[i]);
+                    }
+                    else
+                    {
+                        entry.kind = i == kRunLevelCount ? DctKind::Escape : DctKind::EndOfBlock;
+                    }
+                    fill(dct[table], codes[i][0], entry.length, 16, entry);
+                }
             }
-        }
-    };
-
-    const VlcTable &mbaiTable() { static const VlcTable t(kMbai); return t; }
-    const VlcTable &dcLumTable() { static const VlcTable t(kDcLum); return t; }
-    const VlcTable &dcChrTable() { static const VlcTable t(kDcChr); return t; }
-    const VlcTable &coefTable() { static const VlcTable t(kCoef0); return t; }
-    const VlcTable &coefTable1() { static const VlcTable t(kCoef1); return t; }
-
-    struct IdctTable
-    {
-        double c[8][8];
-        IdctTable()
-        {
+            for (uint8_t size = 0; size < 12; ++size)
+            {
+                fill(dcLuma, kDcLumaCode[size], kDcLumaBits[size], 10, ShortEntry{kDcLumaBits[size], size});
+                fill(dcChroma, kDcChromaCode[size], kDcChromaBits[size], 10, ShortEntry{kDcChromaBits[size], size});
+            }
+            for (uint8_t i = 0; i < 35; ++i)
+            {
+                fill(mba, kMbaCode[i][0], kMbaCode[i][1], 11, ShortEntry{kMbaCode[i][1], static_cast<uint8_t>(i + 1u)});
+            }
+            for (uint8_t i = 0; i < 64; ++i)
+                fill(cbp, kCbpCode[i][0], kCbpCode[i][1], 9, ShortEntry{kCbpCode[i][1], i});
+            for (uint8_t i = 1; i < 17; ++i)
+                fill(motion, kMotionCode[i][0], kMotionCode[i][1], 10, ShortEntry{kMotionCode[i][1], i});
+            const auto fillTypes = [this](int pictureType, const MacroblockTypeCode *codes, size_t count)
+            {
+                for (size_t i = 0; i < count; ++i)
+                    fill(mbType[pictureType], codes[i].code, codes[i].length, 6, ShortEntry{codes[i].length, codes[i].flags});
+            };
+            fillTypes(0, kMbTypeI, std::size(kMbTypeI));
+            fillTypes(1, kMbTypeP, std::size(kMbTypeP));
+            fillTypes(2, kMbTypeB, std::size(kMbTypeB));
+            fillTypes(3, kMbTypeD, std::size(kMbTypeD));
             for (int x = 0; x < 8; ++x)
-                for (int u = 0; u < 8; ++u)
-                    c[x][u] = (u == 0 ? std::sqrt(0.125) : 0.5) * std::cos((2 * x + 1) * u * 3.14159265358979323846 / 16.0);
-        }
-    };
-    const IdctTable &idctTable() { static const IdctTable t; return t; }
-
-    uint8_t clamp8(double v)
-    {
-        const long r = std::lround(v);
-        return static_cast<uint8_t>(r < 0 ? 0 : (r > 255 ? 255 : r));
-    }
-
-    // PS2X_IPU_OUTDUMP=<dir>: every IDEC's decoded macroblocks go to <dir>/idec_<n>_<macroblocks>.raw (first 64).
-    const char *outDumpDir()
-    {
-        static const char *dir = std::getenv("PS2X_IPU_OUTDUMP");
-        return dir;
-    }
-    std::vector<uint8_t> &outDumpBuffer()
-    {
-        static std::vector<uint8_t> buf;
-        return buf;
-    }
-    void outDumpFlush(int macroblocks)
-    {
-        static int n = 0;
-        static const int skipCount = std::getenv("PS2X_IPU_OUTDUMP_SKIP") ? std::atoi(std::getenv("PS2X_IPU_OUTDUMP_SKIP")) : -1;
-        if (macroblocks == skipCount)
-        {
-            outDumpBuffer().clear();
-            return;
-        }
-        if (outDumpDir() && n < 64 && !outDumpBuffer().empty())
-        {
-            char path[1024];
-            std::snprintf(path, sizeof(path), "%s/idec_%03d_%d.raw", outDumpDir(), n++, macroblocks);
-            if (FILE *f = std::fopen(path, "wb"))
             {
-                std::fwrite(outDumpBuffer().data(), 1, outDumpBuffer().size(), f);
-                std::fclose(f);
+                for (int u = 0; u < 8; ++u)
+                {
+                    const double scale = u == 0 ? std::sqrt(0.5) : 1.0;
+                    cosine[x][u] = scale * std::cos((2.0 * x + 1.0) * u * 3.14159265358979323846 / 16.0);
+                }
             }
         }
-        outDumpBuffer().clear();
+
+        template <typename Table, typename Entry>
+        static void fill(Table &table, uint32_t code, uint32_t length, uint32_t width, const Entry &entry)
+        {
+            const uint32_t shift = width - length;
+            const uint32_t first = code << shift;
+            for (uint32_t i = 0; i < (1u << shift); ++i)
+                table[first + i] = entry;
+        }
+    };
+
+    const Tables &tables()
+    {
+        static const Tables instance;
+        return instance;
     }
 
-    bool ipuLog()
+    uint8_t clampByte(int value)
     {
-        static const bool on = std::getenv("PS2X_IPU_LOG") != nullptr;
-        return on;
+        return static_cast<uint8_t>(std::clamp(value, 0, 255));
     }
 }
 
-namespace { uint64_t g_ipuDropped = 0; } // bytes removed from the input FIFO so far (PS2X_IPU_DUMP offsets)
+Ps2Ipu::Ps2Ipu()
+{
+    reset();
+}
 
 void Ps2Ipu::reset()
 {
-    g_ipuDropped += m_in.size();
-    m_in.clear();
+    m_cmd = 0;
+    m_cmdData = 0;
+    m_ctrl = 0;
+    m_busy = false;
+    m_pending = false;
+    m_commandError = false;
+    m_startCodeSeen = false;
+    m_fifo.clear();
     m_bitPos = 0;
-    m_out.clear();
-    m_cmd = m_cmdData = 0;
-    m_busy = m_cmdStarted = false;
-    m_ecd = m_scd = false;
+    m_dmaInput.clear();
+    m_dmaCursor = 0;
+    m_output.clear();
+    m_releasedBytes = 0;
+    m_releaseCycles = 0;
+    m_intraMatrix.fill(16u);
+    m_nonIntraMatrix.fill(16u);
+    m_vqClut.fill(0u);
+    m_threshold0 = 0;
+    m_threshold1 = 0;
+    m_dcPred.fill(0);
+    m_quantizerScale = 0;
 }
 
-uint32_t Ps2Ipu::peek(unsigned bits) const
+uint32_t Ps2Ipu::readRegister(uint32_t address) const
 {
-    if (bits == 0u)
+    const uint32_t fifoQw = static_cast<uint32_t>((m_fifo.size() - std::min<size_t>(m_fifo.size(), (m_bitPos / 128u) * 16u)) / 16u);
+    // OFC must count only readable data: games poll it before reading OUT_FIFO with lq.
+    const uint32_t outQw = static_cast<uint32_t>(std::min<size_t>(outputBytes() / 16u, 8u));
+    switch (address & ~3u)
+    {
+    case kRegCmd:
+        return m_cmdData;
+    case kRegCmd + 4u:
+        return busy() ? kCtrlBusy : 0u;
+    case kRegCtrl:
+        return (m_ctrl & kCtrlWritable) | (m_commandError ? kCtrlEcd : 0u) | (m_startCodeSeen ? kCtrlScd : 0u) |
+               (std::min(fifoQw, 8u) & 0xFu) | ((outQw & 0xFu) << 4u) | (busy() ? kCtrlBusy : 0u);
+    case kRegBp:
+        return (m_bitPos % 128u) | ((std::min(fifoQw, 8u) & 0xFu) << 8u);
+    case kRegTop:
+    {
+        // BSTOP shows the next 32 bits without consuming them; reads must not disturb the stream.
+        Ps2Ipu &self = const_cast<Ps2Ipu &>(*this);
+        const Snapshot state = self.snapshot();
+        uint32_t value = 0;
+        try
+        {
+            value = self.peekBits(32);
+        }
+        catch (const NeedInput &)
+        {
+        }
+        self.restore(state);
+        return value;
+    }
+    case kRegTop + 4u:
+        return busy() ? kCtrlBusy : 0u;
+    default:
         return 0u;
-    if (m_bitPos + bits > m_in.size() * 8u)
-        throw NeedBits{};
-    uint32_t value = 0;
-    size_t pos = m_bitPos;
-    for (unsigned i = 0; i < bits; ++i, ++pos)
-        value = (value << 1u) | ((m_in[pos >> 3u] >> (7u - (pos & 7u))) & 1u);
-    return value;
-}
-
-uint32_t Ps2Ipu::get(unsigned bits)
-{
-    const uint32_t value = peek(bits);
-    m_bitPos += bits;
-    return value;
-}
-
-void Ps2Ipu::skip(unsigned bits)
-{
-    if (m_bitPos + bits > m_in.size() * 8u)
-        throw NeedBits{};
-    m_bitPos += bits;
-}
-
-void Ps2Ipu::compact()
-{
-    const size_t drop = (m_bitPos / 128u) * 16u;
-    if (drop >= 65536u && drop <= m_in.size())
-    {
-        g_ipuDropped += drop;
-        m_in.erase(m_in.begin(), m_in.begin() + static_cast<ptrdiff_t>(drop));
-        m_bitPos -= drop * 8u;
     }
 }
 
-void Ps2Ipu::writeInFifo(const uint8_t *data, size_t bytes)
+void Ps2Ipu::writeRegister(uint32_t address, uint32_t value)
 {
-    static const char *dumpPath = std::getenv("PS2X_IPU_DUMP");
-    if (dumpPath && !m_dump)
-        m_dump = std::fopen(dumpPath, "wb");
-    if (m_dump)
+    switch (address & ~3u)
     {
-        std::fwrite(data, 1, bytes, m_dump);
-        std::fflush(m_dump);
+    case kRegCmd:
+        m_cmd = value;
+        m_busy = true;
+        m_pending = true;
+        runCommand();
+        break;
+    case kRegCtrl:
+        if ((value & kCtrlRst) != 0u)
+        {
+            const std::array<uint8_t, 64> intra = m_intraMatrix;
+            const std::array<uint8_t, 64> nonIntra = m_nonIntraMatrix;
+            reset();
+            // Reset clears the FIFOs and decoder state; the quantiser matrices are left as loaded.
+            m_intraMatrix = intra;
+            m_nonIntraMatrix = nonIntra;
+        }
+        m_ctrl = value & kCtrlWritable;
+        break;
+    default:
+        break;
     }
-    m_in.insert(m_in.end(), data, data + bytes);
-    run();
 }
 
-size_t Ps2Ipu::takeOutput(uint8_t *dst, size_t bytes)
+void Ps2Ipu::writeInputFifo(const uint8_t *quadword)
 {
-    const size_t n = std::min(bytes, m_out.size());
-    std::copy(m_out.begin(), m_out.begin() + static_cast<ptrdiff_t>(n), dst);
-    m_out.erase(m_out.begin(), m_out.begin() + static_cast<ptrdiff_t>(n));
-    return n;
+    m_fifo.insert(m_fifo.end(), quadword, quadword + 16u);
+    if (m_pending)
+        runCommand();
 }
 
-void Ps2Ipu::writeCtrl(uint32_t value)
+void Ps2Ipu::advance(uint64_t eeCycles)
 {
-    if (value & (1u << 30u))
+    if (m_releasedBytes >= m_output.size())
     {
-        reset();
+        m_releaseCycles = 0;
         return;
     }
-    m_ctrl = value & 0x07F30000u;
-}
-
-uint32_t Ps2Ipu::readCtrl() const
-{
-    const size_t inBytes = m_in.size() > m_bitPos / 8u ? m_in.size() - m_bitPos / 8u : 0u;
-    const uint32_t ifc = static_cast<uint32_t>(std::min<size_t>(8u, inBytes / 16u));
-    const uint32_t ofc = static_cast<uint32_t>(std::min<size_t>(8u, m_out.size() / 16u));
-    return ifc | (ofc << 4u) | (m_ecd ? 1u << 14u : 0u) | (m_scd ? 1u << 15u : 0u) | m_ctrl | (m_busy ? 0x80000000u : 0u);
-}
-
-uint32_t Ps2Ipu::readTop() const
-{
-    if (m_bitPos + 32u > m_in.size() * 8u)
-        return 0u;
-    return peek(32);
-}
-
-uint32_t Ps2Ipu::readTopHi() const
-{
-    return m_bitPos + 32u > m_in.size() * 8u ? 0x80000000u : 0u;
-}
-
-uint32_t Ps2Ipu::readBp() const
-{
-    const size_t inBytes = m_in.size() > m_bitPos / 8u ? m_in.size() - m_bitPos / 8u : 0u;
-    return static_cast<uint32_t>(m_bitPos & 127u) | (static_cast<uint32_t>(std::min<size_t>(8u, inBytes / 16u)) << 8u);
-}
-
-void Ps2Ipu::writeCmd(uint32_t value)
-{
-    if (std::getenv("PS2X_IPU_DUMP"))
-    {
-        static unsigned logs = 0;
-        if (logs++ < 4000u)
-            std::fprintf(stderr, "[ipu-cmd] cmd=%08x ctrl=%08x bit=%llu\n", value, m_ctrl,
-                         static_cast<unsigned long long>(g_ipuDropped * 8u + m_bitPos));
-    }
-    m_cmd = value;
-    m_busy = true;
-    m_cmdStarted = false;
-    m_ecd = m_scd = false;
-    run();
-}
-
-void Ps2Ipu::run()
-{
-    if (!m_busy)
+    // Output appears after a short latency and then flows freely: the lag is what games that re-arm
+    // fromIPU rely on, while throttling throughput starves movie players that busy-wait on the drain.
+    m_releaseCycles += eeCycles;
+    if (m_releaseCycles < kEeCyclesPerMacroblock)
         return;
-    bool done = true;
-    switch (m_cmd >> 28u)
+    m_releaseCycles = 0;
+    m_releasedBytes = m_output.size();
+}
+
+bool Ps2Ipu::readOutputFifo(uint8_t *quadword)
+{
+    if (outputBytes() < 16u)
     {
-    case 0x0: // BCLR: drop the FIFO; BP is the bit position in the data that comes next
-        g_ipuDropped += m_in.size();
-        m_in.clear();
-        m_bitPos = m_cmd & 0x7Fu;
+        std::memset(quadword, 0, 16u);
+        return false;
+    }
+    takeOutput(quadword, 16u);
+    return true;
+}
+
+void Ps2Ipu::feedDmaInput(const uint8_t *data, size_t size)
+{
+    if (m_dmaCursor >= m_dmaInput.size())
+    {
+        m_dmaInput.clear();
+        m_dmaCursor = 0;
+    }
+    m_dmaInput.insert(m_dmaInput.end(), data, data + size);
+    inputAvailable();
+}
+
+void Ps2Ipu::setInputSource(InputSource source)
+{
+    m_inputSource = std::move(source);
+}
+
+void Ps2Ipu::inputAvailable()
+{
+    refill();
+    if (m_pending)
+        runCommand();
+}
+
+size_t Ps2Ipu::takeOutput(uint8_t *destination, size_t maxBytes)
+{
+    const size_t count = std::min(maxBytes, outputBytes());
+    std::copy_n(m_output.begin(), count, destination);
+    m_output.erase(m_output.begin(), m_output.begin() + static_cast<std::ptrdiff_t>(count));
+    m_releasedBytes -= count;
+    return count;
+}
+
+Ps2Ipu::Snapshot Ps2Ipu::snapshot() const
+{
+    return Snapshot{m_bitPos, m_dcPred, m_quantizerScale, m_output.size()};
+}
+
+void Ps2Ipu::restore(const Snapshot &state)
+{
+    // FIFO bytes stay: whatever was pulled from DMA meanwhile is still owed to the replay.
+    m_bitPos = state.bitPos;
+    m_dcPred = state.dcPred;
+    m_quantizerScale = state.quantizerScale;
+    m_output.resize(state.outputSize);
+    m_releasedBytes = std::min(m_releasedBytes, m_output.size());
+}
+
+void Ps2Ipu::runCommand()
+{
+    const Snapshot state = snapshot();
+    try
+    {
+        executeCommand();
+        m_pending = false;
+        m_busy = false;
+        discardConsumed();
+        refill();
+    }
+    catch (const NeedInput &)
+    {
+        // Keep BUSY set and replay the whole command once more input has been queued.
+        restore(state);
+    }
+}
+
+void Ps2Ipu::executeCommand()
+{
+    switch (m_cmd >> 28)
+    {
+    case kCmdBclr:
+        commandBclr();
         break;
-    case 0x1:
-        done = execIdec();
+    case kCmdIdec:
+        commandIdec();
         break;
-    case 0x4:
-        done = execFdec();
+    case kCmdBdec:
+        commandBdec();
         break;
-    case 0x5:
-        done = execSetIq();
+    case kCmdVdec:
+        commandVdec();
         break;
-    case 0x6:
-        done = execSetVq();
+    case kCmdFdec:
+        commandFdec();
         break;
-    case 0x9: // SETTH
-        m_th0 = m_cmd & 0x1FFu;
-        m_th1 = (m_cmd >> 16u) & 0x1FFu;
+    case kCmdSetiq:
+        commandSetiq();
+        break;
+    case kCmdSetvq:
+        commandSetvq();
+        break;
+    case kCmdCsc:
+        commandCsc();
+        break;
+    case kCmdSetth:
+        commandSetth();
         break;
     default:
     {
-        static unsigned warned = 0;
-        if (warned++ < 8u)
-            std::cerr << "[ipu] command 0x" << std::hex << m_cmd << std::dec << " not implemented" << std::endl;
+        static bool warned[16] = {};
+        const uint32_t code = m_cmd >> 28;
+        if (!warned[code])
+        {
+            warned[code] = true;
+            std::cerr << "[IPU] command 0x" << std::hex << code << std::dec << " is not emulated; completing it with ECD set" << std::endl;
+        }
+        m_commandError = true;
         break;
     }
     }
-    if (done)
-        m_busy = false;
-    compact();
 }
 
-bool Ps2Ipu::execFdec()
+void Ps2Ipu::discardConsumed()
 {
-    try
-    {
-        if (!m_cmdStarted)
-        {
-            skip(m_cmd & 0x3Fu);
-            m_cmdStarted = true;
-        }
-        m_cmdData = peek(32);
-        return true;
-    }
-    catch (const NeedBits &)
-    {
-        return false;
-    }
+    const size_t consumed = std::min<size_t>((m_bitPos / 128u) * 16u, m_fifo.size() / 16u * 16u);
+    if (consumed == 0u)
+        return;
+    m_fifo.erase(m_fifo.begin(), m_fifo.begin() + static_cast<std::ptrdiff_t>(consumed));
+    m_bitPos -= static_cast<uint32_t>(consumed * 8u);
 }
 
-bool Ps2Ipu::execSetIq()
+size_t Ps2Ipu::liveFifoBytes() const noexcept
 {
-    const size_t need = (m_cmdStarted ? 0u : (m_cmd & 0x3Fu)) + 512u;
-    if (m_bitPos + need > m_in.size() * 8u)
-        return false;
-    if (!m_cmdStarted)
+    const size_t consumed = (m_bitPos / 128u) * 16u;
+    return m_fifo.size() > consumed ? m_fifo.size() - consumed : 0u;
+}
+
+void Ps2Ipu::refill()
+{
+    // Like the hardware FIFO, accept input only while fewer than 8 unread quadwords are queued.
+    // Consumed bytes are kept until the command completes so a rolled-back command can replay them.
+    while (liveFifoBytes() < kFifoBytes && m_dmaCursor + 16u <= m_dmaInput.size())
     {
-        skip(m_cmd & 0x3Fu);
-        m_cmdStarted = true;
+        m_fifo.insert(m_fifo.end(), m_dmaInput.begin() + static_cast<std::ptrdiff_t>(m_dmaCursor),
+                      m_dmaInput.begin() + static_cast<std::ptrdiff_t>(m_dmaCursor + 16u));
+        m_dmaCursor += 16u;
     }
-    std::array<uint8_t, 64> &iq = (m_cmd & (1u << 27u)) ? m_iqNonIntra : m_iqIntra;
+    if (!m_inputSource || liveFifoBytes() >= kFifoBytes)
+        return;
+    const size_t wantQuadwords = (kFifoBytes - liveFifoBytes()) / 16u;
+    uint8_t buffer[kFifoBytes];
+    const size_t got = m_inputSource(buffer, wantQuadwords);
+    m_fifo.insert(m_fifo.end(), buffer, buffer + got * 16u);
+}
+
+bool Ps2Ipu::ensureBits(uint32_t count)
+{
+    if (m_bitPos + count > m_fifo.size() * 8u)
+        refill();
+    return m_bitPos + count <= m_fifo.size() * 8u;
+}
+
+uint32_t Ps2Ipu::peekBits(uint32_t count)
+{
+    if (count == 0u)
+        return 0u;
+    if (!ensureBits(count))
+        throw NeedInput{};
+    uint64_t window = 0;
+    const uint32_t firstByte = m_bitPos / 8u;
+    for (uint32_t i = 0; i < 5u; ++i)
+    {
+        const size_t index = firstByte + i;
+        window = (window << 8u) | (index < m_fifo.size() ? m_fifo[index] : 0u);
+    }
+    const uint32_t shift = 40u - (m_bitPos % 8u) - count;
+    return static_cast<uint32_t>((window >> shift) & ((1ull << count) - 1ull));
+}
+
+uint32_t Ps2Ipu::getBits(uint32_t count)
+{
+    const uint32_t value = peekBits(count);
+    skipBits(count);
+    return value;
+}
+
+void Ps2Ipu::skipBits(uint32_t count)
+{
+    if (!ensureBits(count))
+        throw NeedInput{};
+    m_bitPos += count;
+}
+
+void Ps2Ipu::commandBclr()
+{
+    // BCLR empties only the FIFO; DMA data not yet transferred into it is kept.
+    m_fifo.clear();
+    m_bitPos = m_cmd & 0x7Fu;
+    m_commandError = false;
+    m_startCodeSeen = false;
+}
+
+void Ps2Ipu::commandFdec()
+{
+    skipBits(m_cmd & 0x3Fu);
+    m_cmdData = peekBits(32);
+}
+
+void Ps2Ipu::commandSetiq()
+{
+    skipBits(m_cmd & 0x3Fu);
+    // Matrices arrive in zigzag order like the MPEG quant_matrix syntax; keep them in raster order.
+    std::array<uint8_t, 64> matrix{};
     for (int i = 0; i < 64; ++i)
-        iq[kZigzag[i]] = static_cast<uint8_t>(get(8)); // matrices arrive in zigzag order
-    if (ipuLog())
+        matrix[kZigzag[i]] = static_cast<uint8_t>(getBits(8));
+    if ((m_cmd & (1u << 27)) != 0u)
+        m_nonIntraMatrix = matrix;
+    else
+        m_intraMatrix = matrix;
+}
+
+void Ps2Ipu::commandSetvq()
+{
+    skipBits(m_cmd & 0x3Fu);
+    for (auto &entry : m_vqClut)
     {
-        static unsigned logs = 0;
-        if (logs++ < 16u)
+        const uint32_t high = getBits(8);
+        entry = static_cast<uint16_t>((getBits(8) << 8u) | high);
+    }
+}
+
+void Ps2Ipu::commandSetth()
+{
+    m_threshold0 = m_cmd & 0x1FFu;
+    m_threshold1 = (m_cmd >> 16u) & 0x1FFu;
+}
+
+void Ps2Ipu::commandCsc()
+{
+    const uint32_t count = m_cmd & 0x7FFu;
+    const bool rgb16 = (m_cmd & (1u << 27)) != 0u;
+    const bool dither = (m_cmd & (1u << 26)) != 0u;
+    for (uint32_t mb = 0; mb < count; ++mb)
+    {
+        // RAW8 input is byte-aligned: copy what the FIFO already holds instead of 384 getBits calls.
+        uint8_t raw[384];
+        size_t filled = 0;
+        while (filled < sizeof(raw))
         {
-            std::cerr << "[ipu] SETIQ " << ((m_cmd & (1u << 27u)) ? "non-intra" : "intra") << ":";
-            for (int i = 0; i < 64; ++i)
-                std::cerr << ' ' << static_cast<int>(iq[kZigzag[i]]);
-            std::cerr << std::endl;
+            if ((m_bitPos & 7u) == 0u && m_bitPos / 8u < m_fifo.size())
+            {
+                const size_t available = std::min(sizeof(raw) - filled, m_fifo.size() - m_bitPos / 8u);
+                std::memcpy(raw + filled, m_fifo.data() + m_bitPos / 8u, available);
+                filled += available;
+                m_bitPos += static_cast<uint32_t>(available * 8u);
+                continue;
+            }
+            raw[filled++] = static_cast<uint8_t>(getBits(8));
+        }
+        emitMacroblock(raw, raw + 256, raw + 320, rgb16, dither);
+    }
+}
+
+void Ps2Ipu::commandVdec()
+{
+    skipBits(m_cmd & 0x3Fu);
+    const Tables &t = tables();
+    const uint32_t start = m_bitPos;
+    int32_t value = 0;
+    bool valid = true;
+    switch ((m_cmd >> 26u) & 3u)
+    {
+    case 0: // macroblock_address_increment; escape and stuffing come back as 0x23 and 0x22
+    {
+        const ShortEntry entry = t.mba[peekBits(11)];
+        const bool mpeg1 = (m_ctrl & (1u << 23)) != 0u;
+        valid = entry.length != 0u && (entry.value != 35u || mpeg1);
+        if (valid)
+        {
+            skipBits(entry.length);
+            value = entry.value == 34u ? 0x23 : (entry.value == 35u ? 0x22 : entry.value);
+        }
+        break;
+    }
+    case 1: // macroblock_type for the picture type in CTRL.PCT
+    {
+        const uint32_t pictureType = (m_ctrl >> 24u) & 7u;
+        const int table = pictureType >= 1u && pictureType <= 4u ? static_cast<int>(pictureType) - 1 : 0;
+        const ShortEntry entry = t.mbType[table][peekBits(6)];
+        valid = entry.length != 0u;
+        if (valid)
+        {
+            skipBits(entry.length);
+            value = entry.value;
+        }
+        break;
+    }
+    case 2: // motion_code
+        if (getBits(1) != 0u)
+            break;
+        {
+            // The leading '0' was consumed above, so the next nine bits complete the 10-bit index.
+            const ShortEntry entry = t.motion[peekBits(9)];
+            valid = entry.length > 1u;
+            if (valid)
+            {
+                skipBits(entry.length - 1u);
+                value = getBits(1) != 0u ? -static_cast<int32_t>(entry.value) : entry.value;
+            }
+        }
+        break;
+    default: // dmvector: '0' 0, '10' +1, '11' -1
+        if (getBits(1) != 0u)
+            value = getBits(1) != 0u ? -1 : 1;
+        break;
+    }
+    // DATA holds the decoded symbol in bits 0-15 and the code length in bits 16-31.
+    const uint32_t length = m_bitPos - start;
+    m_cmdData = valid ? ((static_cast<uint32_t>(value) & 0xFFFFu) | (length << 16u)) : 0u;
+    m_commandError = !valid;
+}
+
+void Ps2Ipu::commandBdec()
+{
+    skipBits(m_cmd & 0x3Fu);
+    m_commandError = false;
+    m_startCodeSeen = false;
+
+    const uint32_t idp = (m_ctrl >> 16u) & 3u;
+    const bool intra = (m_cmd & (1u << 27)) != 0u;
+    const bool dcReset = (m_cmd & (1u << 26)) != 0u;
+    const bool fieldDct = (m_cmd & (1u << 25)) != 0u;
+    const bool nonLinear = (m_ctrl & (1u << 22)) != 0u;
+    const uint32_t code = (m_cmd >> 16u) & 0x1Fu;
+    m_quantizerScale = nonLinear ? static_cast<int32_t>(kNonLinearQuantizer[code]) : static_cast<int32_t>(code << 1u);
+    if (dcReset)
+        m_dcPred.fill(1 << (7 + idp));
+
+    // RAW16 macroblock: 16x16 luma, then 8x8 Cb and Cr, as signed halfwords.
+    int16_t luma[256] = {};
+    int16_t cb[64] = {};
+    int16_t cr[64] = {};
+    const uint32_t pattern = intra ? 0x3Fu : decodeCodedBlockPattern();
+    for (int i = 0; i < 6; ++i)
+    {
+        if ((pattern & (0x20u >> i)) == 0u)
+            continue;
+        int16_t block[64];
+        const bool ok = intra ? decodeIntraBlock(i < 4 ? 0 : i - 3, block) : decodeNonIntraBlock(block);
+        if (!ok)
+        {
+            m_commandError = true;
+            return;
+        }
+        int16_t *destination = i == 4 ? cb : (i == 5 ? cr : nullptr);
+        int stride = 8;
+        if (destination == nullptr)
+        {
+            const int x = (i & 1) * 8;
+            destination = fieldDct ? luma + (i >> 1) * 16 + x : luma + (i >> 1) * 128 + x;
+            stride = fieldDct ? 32 : 16;
+        }
+        inverseDctSigned(block, destination, stride, intra);
+    }
+    // Halfwords go out little-endian, which is the host layout on every supported target.
+    for (const int16_t *plane : {static_cast<const int16_t *>(luma), static_cast<const int16_t *>(cb), static_cast<const int16_t *>(cr)})
+    {
+        const auto *bytes = reinterpret_cast<const uint8_t *>(plane);
+        m_output.insert(m_output.end(), bytes, bytes + (plane == luma ? sizeof(luma) : sizeof(cb)));
+    }
+
+    // Zero bits after a macroblock mean the slice ended: stop on the start code (SCD) or flag garbage (ECD).
+    if (peekBits(8) == 0u)
+    {
+        skipBits((8u - (m_bitPos % 8u)) % 8u);
+        for (;;)
+        {
+            const uint32_t next = peekBits(24);
+            if (next != 0u)
+            {
+                if (next == 1u)
+                    m_startCodeSeen = true;
+                else
+                    m_commandError = true;
+                break;
+            }
+            skipBits(8);
         }
     }
-    return true;
 }
 
-bool Ps2Ipu::execSetVq()
+uint32_t Ps2Ipu::decodeCodedBlockPattern()
 {
-    if (m_bitPos + 256u > m_in.size() * 8u)
-        return false;
-    for (int i = 0; i < 16; ++i)
-    {
-        const uint32_t lo = get(8), hi = get(8);
-        m_vq[i] = static_cast<uint16_t>(lo | (hi << 8u));
-    }
-    return true;
+    const ShortEntry entry = tables().cbp[peekBits(9)];
+    if (entry.length == 0u)
+        return 0u;
+    skipBits(entry.length);
+    return entry.value;
 }
 
-int Ps2Ipu::getMbai()
+bool Ps2Ipu::decodeNonIntraBlock(int16_t *block)
+{
+    const Tables &t = tables();
+    std::fill(block, block + 64, int16_t{0});
+
+    const bool mpeg1 = (m_ctrl & (1u << 23)) != 0u;
+    const bool alternateScan = (m_ctrl & (1u << 20)) != 0u;
+    const uint8_t *scan = alternateScan ? kAlternateScan : kZigzag;
+
+    int32_t sum = 0;
+    int index = -1;
+    for (;;)
+    {
+        int run = 0;
+        int level = 0;
+        if (index < 0 && peekBits(1) != 0u)
+        {
+            // First coefficient of a non-intra block: '1s' is run 0, level 1 (there is no end of block yet).
+            skipBits(1);
+            level = getBits(1) != 0u ? -1 : 1;
+        }
+        else
+        {
+            const DctEntry entry = t.dct[0][peekBits(16)];
+            switch (entry.kind)
+            {
+            case DctKind::EndOfBlock:
+                skipBits(entry.length);
+                if (!mpeg1 && (sum & 1) == 0)
+                    block[63] ^= 1;
+                return true;
+            case DctKind::RunLevel:
+                skipBits(entry.length);
+                run = entry.run;
+                level = getBits(1) != 0u ? -static_cast<int>(entry.level) : entry.level;
+                break;
+            case DctKind::Escape:
+                skipBits(entry.length);
+                run = static_cast<int>(getBits(6));
+                if (mpeg1)
+                {
+                    level = static_cast<int8_t>(getBits(8));
+                    if (level == 0)
+                        level = static_cast<int>(getBits(8));
+                    else if (level == -128)
+                        level = static_cast<int>(getBits(8)) - 256;
+                }
+                else
+                {
+                    level = static_cast<int>(getBits(12));
+                    if (level & 0x800)
+                        level -= 0x1000;
+                }
+                break;
+            default:
+                return false;
+            }
+        }
+
+        index += run + 1;
+        if (index > 63)
+            return false;
+        const int position = scan[index];
+        int32_t magnitude = ((2 * std::abs(level) + 1) * m_quantizerScale * m_nonIntraMatrix[position]) >> 5;
+        if (mpeg1 && magnitude != 0 && (magnitude & 1) == 0)
+            magnitude -= 1; // MPEG-1 oddification
+        int32_t value = level < 0 ? -magnitude : magnitude;
+        value = std::clamp(value, -2048, 2047);
+        block[position] = static_cast<int16_t>(value);
+        sum += value;
+    }
+}
+
+int Ps2Ipu::decodeMacroblockAddressIncrement()
 {
     int increment = 0;
     for (;;)
     {
-        if (peek(23) == 0u)
-        {
-            // Start code: leave the bitstream on its 0x000001 prefix (past the zero padding before it), where the
-            // game's next FDEC expects it.
-            while (peek(24) != 1u)
-                skip(1);
+        const ShortEntry entry = tables().mba[peekBits(11)];
+        if (entry.length == 0u)
             return -1;
-        }
-        const uint32_t code11 = peek(11);
-        if (code11 == 0x0Fu) // stuffing
+        skipBits(entry.length);
+        if (entry.value == 34u) // macroblock_escape
         {
-            skip(11);
-            continue;
-        }
-        if (code11 == 0x08u) // macroblock_escape
-        {
-            skip(11);
             increment += 33;
             continue;
         }
-        break;
+        if (entry.value == 35u) // macroblock_stuffing
+            continue;
+        return increment + entry.value;
     }
-    const VlcTable &t = mbaiTable();
-    for (unsigned len = 1; len <= 11; ++len)
-    {
-        const uint32_t v = peek(len);
-        for (const auto &e : t.byLength[len])
-            if (e.code == v)
-            {
-                skip(len);
-                return increment + e.a;
-            }
-    }
-    m_ecd = true;
-    return -2;
 }
 
-void Ps2Ipu::decodeIntraBlock(int component, int16_t out[64])
+void Ps2Ipu::commandIdec()
 {
-    int coef[64] = {};
-    // DC
-    const VlcTable &dcTable = component == 0 ? dcLumTable() : dcChrTable();
-    int size = -1;
-    for (unsigned len = 2; len <= 10 && size < 0; ++len)
-    {
-        const uint32_t v = peek(len);
-        for (const auto &e : dcTable.byLength[len])
-            if (e.code == v)
-            {
-                skip(len);
-                size = e.a;
-                break;
-            }
-    }
-    if (size < 0)
-    {
-        m_ecd = true;
-        throw NeedBits{}; // treated as an error by the caller (ECD set)
-    }
-    int diff = 0;
-    if (size > 0)
-    {
-        const int raw = static_cast<int>(get(static_cast<unsigned>(size)));
-        diff = (raw & (1 << (size - 1))) ? raw : raw - ((1 << size) - 1);
-    }
-    const int idp = static_cast<int>((m_ctrl >> 16u) & 3u);
-    m_dcPred[component] += diff;
-    coef[0] = m_dcPred[component] << (3 - idp);
+    skipBits(m_cmd & 0x3Fu);
+    m_commandError = false;
+    m_startCodeSeen = false;
 
-    const bool mpeg1 = (m_ctrl & (1u << 23u)) != 0u;
-    const bool alternate = (m_ctrl & (1u << 20u)) != 0u;
-    const uint8_t *scan = alternate ? kAlternate : kZigzag;
-    // m_qscaleCode holds the quantiser scale itself (as PCSX2's decoder.quantizer_scale): the command's QSC
-    // as given, or the doubled / non-linear value of a macroblock's quantiser_scale_code.
-    const int qscale = m_qscaleCode;
-    const VlcTable &t = ((m_ctrl & (1u << 21u)) && !mpeg1) ? coefTable1() : coefTable();
-    int i = 1;
+    const uint32_t idp = (m_ctrl >> 16u) & 3u;
+    const bool decodeDctType = (m_cmd & (1u << 24)) != 0u;
+    const bool rgb16 = (m_cmd & (1u << 27)) != 0u;
+    const bool dither = (m_cmd & (1u << 26)) != 0u;
+    const bool nonLinear = (m_ctrl & (1u << 22)) != 0u;
+    auto scaleFor = [&](uint32_t code)
+    { return nonLinear ? static_cast<int32_t>(kNonLinearQuantizer[code & 31u]) : static_cast<int32_t>((code & 31u) << 1u); };
+
+    m_quantizerScale = scaleFor((m_cmd >> 16u) & 0x1Fu);
+    m_dcPred.fill(1 << (7 + idp));
+
     for (;;)
     {
-        int run = 0, level = 0;
-        bool found = false;
-        for (unsigned len = 2; len <= 16 && !found; ++len)
+        // macroblock_type for I pictures: '1' intra, '01' intra with quantiser_scale_code.
+        bool quant = false;
+        if (getBits(1) == 0u)
         {
-            const uint32_t v = peek(len);
-            for (const auto &e : t.byLength[len])
-                if (e.code == v)
-                {
-                    skip(len);
-                    run = e.a;
-                    level = e.b;
-                    found = true;
-                    break;
-                }
-        }
-        if (!found)
-        {
-            if (peek(16) < 16u) // no code starts with eleven zeros: the IPU ends the block there (PCSX2)
-                break;
-            m_ecd = true;
-            throw NeedBits{};
-        }
-        if (run == -1)
-            break; // EOB
-        if (run == -2)
-        {
-            run = static_cast<int>(get(6));
-            if (mpeg1)
+            if (getBits(1) == 0u)
             {
-                int l = static_cast<int>(get(8));
-                if (l == 0)
-                    l = static_cast<int>(get(8));
-                else if (l == 128)
-                    l = static_cast<int>(get(8)) - 256;
-                else if (l > 128)
-                    l -= 256;
-                level = l;
-            }
-            else
-            {
-                level = static_cast<int>(get(12));
-                if (level & 0x800)
-                    level -= 4096;
-            }
-        }
-        else if (get(1))
-            level = -level;
-        i += run;
-        if (i > 63)
-            break; // the IPU ends the block without an error (PCSX2)
-        const int pos = scan[i];
-        const int mag = level < 0 ? -level : level;
-        static const bool iqScanIndex = std::getenv("PS2X_IPU_IQ_SCANIDX") != nullptr; // PCSX2: iq[i], not iq[pos]
-        const int w = iqScanIndex ? m_iqIntra[kZigzag[i]] : m_iqIntra[pos];
-        static const int qmul = std::getenv("PS2X_IPU_QMUL") ? std::atoi(std::getenv("PS2X_IPU_QMUL")) : 1;
-        int value = (mag * qscale * qmul * w) >> 4;
-        if (mpeg1)
-            value = (value - 1) | 1; // oddification
-        if (level < 0)
-            value = -value;
-        coef[pos] = std::clamp(value, -2048, 2047);
-        ++i;
-    }
-    if (!mpeg1)
-    {
-        int sum = 0;
-        for (int k = 0; k < 64; ++k)
-            sum += coef[k];
-        if ((sum & 1) == 0)
-            coef[63] ^= 1;
-    }
-    for (int k = 0; k < 64; ++k)
-        out[k] = static_cast<int16_t>(coef[k]);
-}
-
-void Ps2Ipu::idecMacroblock()
-{
-    // macroblock_type for an intra macroblock: '1' or '01' (+quant)
-    // MotorStorm AE (CTRL.PCT = 0 throughout): its MPEG-2 streams (MP1 = 0) carry macroblock_type (+ dct_type)
-    // per macroblock, exactly 1120 for a 640x448 picture, while its MPEG-1 streams (MP1 = 1) carry none and parse
-    // exactly to their end without it. PS2X_IPU_IDEC_TYPE=always|never overrides.
-    static const char *typeMode = std::getenv("PS2X_IPU_IDEC_TYPE");
-    const bool mpeg1 = (m_ctrl & (1u << 23u)) != 0u;
-    const bool readType = typeMode ? (typeMode[0] == 'a') : !mpeg1;
-    bool quant = false;
-    bool fieldDct = false;
-    if (readType)
-    {
-        if (get(1) == 0u)
-        {
-            if (get(1) == 0u)
-            {
-                m_ecd = true;
-                throw NeedBits{};
+                m_commandError = true;
+                return;
             }
             quant = true;
         }
-        if (m_cmd & (1u << 24u))
-            fieldDct = get(1) != 0u;
-    }
-    if (quant)
-    {
-        const int code = static_cast<int>(get(5));
-        m_qscaleCode = (m_ctrl & (1u << 22u)) ? kNonLinearQ[code] : code << 1;
-    }
+        const bool fieldDct = decodeDctType && getBits(1) != 0u;
+        if (quant)
+            m_quantizerScale = scaleFor(getBits(5));
 
-    int16_t blocks[6][64];
-    for (int b = 0; b < 6; ++b)
-        decodeIntraBlock(b < 4 ? 0 : (b == 4 ? 1 : 2), blocks[b]);
-
-    const IdctTable &it = idctTable();
-    uint8_t pix[6][64];
-    for (int b = 0; b < 6; ++b)
-    {
-        double tmp[8][8];
-        for (int y = 0; y < 8; ++y)
-            for (int u = 0; u < 8; ++u)
-            {
-                double s = 0.0;
-                for (int v = 0; v < 8; ++v)
-                    s += it.c[y][v] * blocks[b][v * 8 + u];
-                tmp[y][u] = s;
-            }
-        for (int y = 0; y < 8; ++y)
-            for (int x = 0; x < 8; ++x)
-            {
-                double s = 0.0;
-                for (int u = 0; u < 8; ++u)
-                    s += it.c[x][u] * tmp[y][u];
-                pix[b][y * 8 + x] = clamp8(s);
-            }
-    }
-    uint8_t y[256];
-    for (int b = 0; b < 4; ++b)
-        for (int r = 0; r < 8; ++r)
+        int16_t blocks[6][64];
+        for (int i = 0; i < 6; ++i)
         {
-            const int row = fieldDct ? (r * 2 + (b >> 1)) : (r + (b >> 1) * 8);
-            std::memcpy(&y[row * 16 + (b & 1) * 8], &pix[b][r * 8], 8);
+            if (!decodeIntraBlock(i < 4 ? 0 : i - 3, blocks[i]))
+            {
+                m_commandError = true;
+                return;
+            }
         }
-    outputMacroblock(y, pix[4], pix[5]);
+
+        uint8_t luma[256];
+        uint8_t cb[64];
+        uint8_t cr[64];
+        for (int i = 0; i < 4; ++i)
+        {
+            // Field DCT interleaves the two upper blocks' rows with the lower ones.
+            const int x = (i & 1) * 8;
+            uint8_t *destination = fieldDct ? luma + (i >> 1) * 16 + x : luma + (i >> 1) * 128 + x;
+            inverseDct(blocks[i], destination, fieldDct ? 32 : 16);
+        }
+        inverseDct(blocks[4], cb, 8);
+        inverseDct(blocks[5], cr, 8);
+        emitMacroblock(luma, cb, cr, rgb16, dither);
+
+        // A start code ends the picture; anything but an increment of one is a decode error.
+        if (peekBits(23) == 0u)
+        {
+            // Leave the stream on the byte-aligned start code so FDEC 32 steps over exactly that code.
+            skipBits((8u - (m_bitPos % 8u)) % 8u);
+            while (peekBits(24) != 0x000001u)
+                skipBits(8);
+            m_startCodeSeen = true;
+            return;
+        }
+        const int increment = decodeMacroblockAddressIncrement();
+        if (increment != 1)
+        {
+            m_commandError = true;
+            return;
+        }
+    }
 }
 
-void Ps2Ipu::outputMacroblock(const uint8_t y[256], const uint8_t cb[64], const uint8_t cr[64])
+bool Ps2Ipu::decodeIntraBlock(int component, int16_t *block)
 {
-    const bool rgb16 = (m_cmd & (1u << 27u)) != 0u;
-    uint8_t buf[1024];
-    size_t n = 0;
-    for (int py = 0; py < 16; ++py)
-        for (int px = 0; px < 16; ++px)
+    const Tables &t = tables();
+    std::fill(block, block + 64, int16_t{0});
+
+    const uint32_t idp = (m_ctrl >> 16u) & 3u;
+    const bool mpeg1 = (m_ctrl & (1u << 23)) != 0u;
+    const bool alternateScan = (m_ctrl & (1u << 20)) != 0u;
+    const bool tableOne = (m_ctrl & (1u << 21)) != 0u && !mpeg1;
+    const uint8_t *scan = alternateScan ? kAlternateScan : kZigzag;
+
+    const ShortEntry dc = component == 0 ? t.dcLuma[peekBits(10)] : t.dcChroma[peekBits(10)];
+    if (dc.length == 0u)
+        return false;
+    skipBits(dc.length);
+    int32_t diff = 0;
+    if (dc.value != 0u)
+    {
+        diff = static_cast<int32_t>(getBits(dc.value));
+        if (diff < (1 << (dc.value - 1)))
+            diff -= (1 << dc.value) - 1;
+    }
+    m_dcPred[component] += diff;
+    int32_t sum = m_dcPred[component] << (3 - idp);
+    block[0] = static_cast<int16_t>(sum);
+
+    const std::vector<DctEntry> &table = t.dct[tableOne ? 1 : 0];
+    int index = 0;
+    for (;;)
+    {
+        const DctEntry entry = table[peekBits(16)];
+        int run = 0;
+        int level = 0;
+        switch (entry.kind)
         {
-            const int lum = (static_cast<int>(y[py * 16 + px]) - 16) * 149;
-            const int u = static_cast<int>(cb[(py >> 1) * 8 + (px >> 1)]) - 128;
-            const int v = static_cast<int>(cr[(py >> 1) * 8 + (px >> 1)]) - 128;
-            const int r = std::clamp((lum + 204 * v + 64) >> 7, 0, 255);
-            const int g = std::clamp((lum - 50 * u - 104 * v + 64) >> 7, 0, 255);
-            const int b = std::clamp((lum + 258 * u + 64) >> 7, 0, 255);
-            uint8_t a = 0x80;
-            if (r < static_cast<int>(m_th0) && g < static_cast<int>(m_th0) && b < static_cast<int>(m_th0))
-                a = 0;
-            else if (r < static_cast<int>(m_th1) && g < static_cast<int>(m_th1) && b < static_cast<int>(m_th1))
-                a = 0x40;
-            if (rgb16)
+        case DctKind::EndOfBlock:
+            skipBits(entry.length);
+            if (!mpeg1 && (sum & 1) == 0)
+                block[63] ^= 1; // MPEG-2 mismatch control
+            return true;
+        case DctKind::RunLevel:
+            skipBits(entry.length);
+            run = entry.run;
+            level = getBits(1) != 0u ? -static_cast<int>(entry.level) : entry.level;
+            break;
+        case DctKind::Escape:
+            skipBits(entry.length);
+            run = static_cast<int>(getBits(6));
+            if (mpeg1)
             {
-                const uint16_t p = static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) | (a ? 0x8000 : 0));
-                buf[n++] = static_cast<uint8_t>(p);
-                buf[n++] = static_cast<uint8_t>(p >> 8);
+                level = static_cast<int8_t>(getBits(8));
+                if (level == 0)
+                    level = static_cast<int>(getBits(8));
+                else if (level == -128)
+                    level = static_cast<int>(getBits(8)) - 256;
             }
             else
             {
-                buf[n++] = static_cast<uint8_t>(r);
-                buf[n++] = static_cast<uint8_t>(g);
-                buf[n++] = static_cast<uint8_t>(b);
-                buf[n++] = a;
+                level = static_cast<int>(getBits(12));
+                if (level & 0x800)
+                    level -= 0x1000;
             }
+            break;
+        default:
+            return false;
         }
-    m_out.insert(m_out.end(), buf, buf + n);
-    if (outDumpDir())
-        outDumpBuffer().insert(outDumpBuffer().end(), buf, buf + n);
+
+        index += run + 1;
+        if (index > 63)
+            return false;
+        const int position = scan[index];
+        int32_t magnitude = (std::abs(level) * m_quantizerScale * m_intraMatrix[position]) >> 4;
+        if (mpeg1 && magnitude != 0 && (magnitude & 1) == 0)
+            magnitude -= 1; // MPEG-1 oddification
+        int32_t value = level < 0 ? -magnitude : magnitude;
+        value = std::clamp(value, -2048, 2047);
+        block[position] = static_cast<int16_t>(value);
+        sum += value;
+    }
 }
 
-bool Ps2Ipu::execIdec()
+static int inverseDctRows(const int16_t *coefficients, double (&rows)[8][8], int (&live)[8])
 {
-    static const bool mbaiFirst = std::getenv("PS2X_IPU_IDEC_MBAI_FIRST") != nullptr;
-    if (!m_cmdStarted)
+    // Most coded rows are all zero and contribute exactly nothing, so only the others are transformed and summed.
+    const auto &c = tables().cosine;
+    int count = 0;
+    for (int y = 0; y < 8; ++y)
     {
-        try
+        const int16_t *row = coefficients + y * 8;
+        if ((row[0] | row[1] | row[2] | row[3] | row[4] | row[5] | row[6] | row[7]) == 0)
+            continue;
+        live[count++] = y;
+        for (int x = 0; x < 8; ++x)
         {
-            skip(m_cmd & 0x3Fu);
-        }
-        catch (const NeedBits &)
-        {
-            return false;
-        }
-        m_cmdStarted = true;
-        const int idp = static_cast<int>((m_ctrl >> 16u) & 3u);
-        m_dcPred = {128 << idp, 128 << idp, 128 << idp};
-        m_qscaleCode = static_cast<int>((m_cmd >> 16u) & 0x1Fu);
-        static const bool qscCode = std::getenv("PS2X_IPU_QSC_CODE") != nullptr; // QSC as a quantiser_scale_code
-        if (qscCode)
-            m_qscaleCode = (m_ctrl & (1u << 22u)) ? kNonLinearQ[m_qscaleCode] : m_qscaleCode << 1;
-        m_idecMacroblocks = 0;
-        m_idecFirst = !mbaiFirst;
-    }
-    for (;;)
-    {
-        const Snapshot snap{m_bitPos, m_dcPred, m_qscaleCode};
-        const size_t outBefore = m_out.size();
-        try
-        {
-            if (!m_idecFirst)
-            {
-                const int inc = getMbai();
-                if (inc < 0)
-                {
-                    m_scd = inc == -1;
-                    outDumpFlush(m_idecMacroblocks);
-                    if (ipuLog())
-                        std::cerr << "[ipu] IDEC done: " << m_idecMacroblocks << " macroblocks, "
-                                  << (inc == -1 ? "start code" : "bad address increment") << " ctrl=0x" << std::hex << m_ctrl
-                                  << " cmd=0x" << m_cmd << std::dec << std::endl;
-                    return true;
-                }
-                if (inc > 1)
-                {
-                    const int idp = static_cast<int>((m_ctrl >> 16u) & 3u);
-                    m_dcPred = {128 << idp, 128 << idp, 128 << idp};
-                }
-            }
-            idecMacroblock();
-            m_idecFirst = false;
-            ++m_idecMacroblocks;
-        }
-        catch (const NeedBits &)
-        {
-            m_out.resize(outBefore);
-            if (m_ecd)
-            {
-                if (ipuLog())
-                {
-                    std::cerr << "[ipu] IDEC error after " << m_idecMacroblocks << " macroblocks ctrl=0x" << std::hex << m_ctrl
-                              << " cmd=0x" << m_cmd << std::dec << " mb bits:";
-                    for (size_t b = snap.bitPos; b < snap.bitPos + 160u && b < m_in.size() * 8u; ++b)
-                        std::cerr << ((m_in[b >> 3u] >> (7u - (b & 7u))) & 1u);
-                    std::cerr << " fail at +" << (m_bitPos - snap.bitPos) << std::endl;
-                }
-                return true;
-            }
-            m_bitPos = snap.bitPos;
-            m_dcPred = snap.dcPred;
-            m_qscaleCode = snap.qscaleCode;
-            return false;
+            double value = 0.0;
+            for (int u = 0; u < 8; ++u)
+                value += c[x][u] * row[u];
+            rows[y][x] = value;
         }
     }
+    return count;
+}
+
+void Ps2Ipu::inverseDctSigned(const int16_t *coefficients, int16_t *destination, int stride, bool intra) const
+{
+    // Intra blocks are pixels (0..255); residuals saturate to the 9-bit range motion compensation adds.
+    uint8_t pixels[64];
+    if (intra)
+    {
+        inverseDct(coefficients, pixels, 8);
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                destination[y * stride + x] = pixels[y * 8 + x];
+        return;
+    }
+    double rows[8][8];
+    int live[8];
+    const int liveRows = inverseDctRows(coefficients, rows, live);
+    const auto &c = tables().cosine;
+    for (int x = 0; x < 8; ++x)
+        for (int y = 0; y < 8; ++y)
+        {
+            double value = 0.0;
+            for (int i = 0; i < liveRows; ++i)
+                value += c[y][live[i]] * rows[live[i]][x];
+            destination[y * stride + x] = static_cast<int16_t>(std::clamp(static_cast<int>(std::floor(value / 4.0 + 0.5)), -256, 255));
+        }
+}
+
+
+void Ps2Ipu::inverseDct(const int16_t *coefficients, uint8_t *destination, int stride) const
+{
+    double rows[8][8];
+    int live[8];
+    const int liveRows = inverseDctRows(coefficients, rows, live);
+    const auto &c = tables().cosine;
+    for (int x = 0; x < 8; ++x)
+    {
+        for (int y = 0; y < 8; ++y)
+        {
+            double value = 0.0;
+            for (int i = 0; i < liveRows; ++i)
+                value += c[y][live[i]] * rows[live[i]][x];
+            destination[y * stride + x] = clampByte(static_cast<int>(std::floor(value / 4.0 + 0.5)));
+        }
+    }
+}
+
+void Ps2Ipu::emitMacroblock(const uint8_t *luma, const uint8_t *cb, const uint8_t *cr, bool rgb16, bool dither)
+{
+    static constexpr int kDither[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
+    uint8_t pixels[1024];
+    uint8_t *out = pixels;
+    for (int y = 0; y < 16; ++y)
+    {
+        for (int x = 0; x < 16; ++x)
+        {
+            // ITU-R BT.601 studio range, in the IPU's 1/128 fixed-point coefficients.
+            const int lum = 0x95 * (luma[y * 16 + x] - 16);
+            const int u = cb[(y / 2) * 8 + x / 2] - 128;
+            const int v = cr[(y / 2) * 8 + x / 2] - 128;
+            int r = (lum + 0xCC * v) >> 7;
+            int g = (lum - 0x68 * v - 0x32 * u) >> 7;
+            int b = (lum + 0x102 * u) >> 7;
+            r = std::clamp(r, 0, 255);
+            g = std::clamp(g, 0, 255);
+            b = std::clamp(b, 0, 255);
+
+            uint8_t alpha = 0x80;
+            if (static_cast<uint32_t>(r) < m_threshold0 && static_cast<uint32_t>(g) < m_threshold0 && static_cast<uint32_t>(b) < m_threshold0)
+                alpha = 0;
+            else if (static_cast<uint32_t>(r) < m_threshold1 && static_cast<uint32_t>(g) < m_threshold1 && static_cast<uint32_t>(b) < m_threshold1)
+                alpha = 0x40;
+
+            if (!rgb16)
+            {
+                *out++ = static_cast<uint8_t>(r);
+                *out++ = static_cast<uint8_t>(g);
+                *out++ = static_cast<uint8_t>(b);
+                *out++ = alpha;
+                continue;
+            }
+            if (dither)
+            {
+                const int offset = kDither[y & 3][x & 3];
+                r = std::clamp(r + offset, 0, 255);
+                g = std::clamp(g + offset, 0, 255);
+                b = std::clamp(b + offset, 0, 255);
+            }
+            const uint16_t packed = static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) | (alpha == 0x40 ? 0x8000 : 0));
+            *out++ = static_cast<uint8_t>(packed & 0xFFu);
+            *out++ = static_cast<uint8_t>(packed >> 8u);
+        }
+    }
+    m_output.insert(m_output.end(), pixels, out);
 }
