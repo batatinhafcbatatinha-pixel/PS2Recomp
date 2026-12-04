@@ -2,7 +2,6 @@
 
 ## Differences from upstream
 
-- `games/`: nine game profiles (recompiler config, native handlers, build and play scripts)
 - `tools/ps2port`: one pipeline for any game (Ghidra export, gap functions by general rules, SDK functions by learned signatures, IOP modules incl. IOPRP images, VU1 from captures, RAM-aware build)
 - missing guest code recorded while playing (`PS2X_OBSERVE_DIR`) and translated + compiled at run time (`ps2_hot.cpp`)
 - IOP-side client services shared by all games (loadfile, libfs, directory listing, pad2)
@@ -37,12 +36,6 @@ cmake -S . -B out/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out/build
 ```
 
-One game, without the launcher (same steps it runs; `-Source` is your disc image):
-
-```bat
-powershell -ExecutionPolicy Bypass -File tools\port-installer\setup\setup.ps1 -GameDir games\<game> -ToolsDir .local\tools -Source "D:\ISO\your-disc.iso"
-```
-
-Or step by step inside `games/<game>/`: the `steps` of its `setup.json` in order (Ghidra export, `build-recompiler.cmd`,
-`python scripts/prepare_game_code.py`, `build-native.cmd`), then `Play-<game>.cmd`. Linux/macOS: `build-linux.sh` /
-`build-macos.sh` in the games that have them.
+One game, without the launcher: `python tools/ps2port/ps2port.py` (see [tools/ps2port/README.md](../tools/ps2port/README.md));
+it runs the same steps for any disc (Ghidra export, gap functions, SDK signatures, IOP modules, build) in
+`.local/ports/<disc id>/`. Per-game profiles are kept outside this repository.

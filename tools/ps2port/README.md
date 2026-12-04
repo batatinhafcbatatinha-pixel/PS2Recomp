@@ -1,8 +1,8 @@
 # ps2port: one pipeline for any PlayStation 2 game
 
 `ps2port.py` builds a native PC port of a PS2 game from its disc files with the same steps for every game. A game
-needs no code of its own to be tried: the launcher offers it for any PS2 disc that has no profile in `games/`, in
-`.local/ports/<serial>/`. A profile (`games/<game>/port.toml`) only adds what one game still needs.
+needs no code of its own to be tried: the launcher offers it for any PS2 disc, in
+`.local/ports/<disc id>/`. A profile (`port.toml`, kept outside this repository) only adds what one game still needs.
 
 ```bat
 python tools\ps2port\ps2port.py all  --port <folder with game_files\>
