@@ -799,7 +799,9 @@ void PS2Memory::gifVifSync() const
     const auto vifStalled = [this] { return m_vif1IrqStall.load(std::memory_order_acquire); };
     if (vifStalled() || (g_vifWorker.done.load(std::memory_order_acquire) == target && gsIdle()))
         return;
-    PS2TL(TL_SYNC_BEGIN, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(PS2X_RETURN_ADDRESS())));
+    // The caller as an offset from ps2TimelinePoll, so it can be looked up in the link map whatever the load address.
+    PS2TL(TL_SYNC_BEGIN, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(PS2X_RETURN_ADDRESS()) -
+                                               reinterpret_cast<uintptr_t>(&ps2TimelinePoll)));
     const auto waitStart = std::chrono::steady_clock::now();
     for (int spin = 0; spin < 4000; ++spin)
     {
