@@ -7,7 +7,6 @@
     "first": "27bdff60",
     "sha1": "e8d7365129bc6d7e98d326254dee8bb88f9f987b"
    },
-   "learned_from": "SCPS_150.26",
    "anchors": [
     {
      "name": "sceCdInit",
@@ -26,7 +25,6 @@
     "first": "27bdfff0",
     "sha1": "e1e028210078668942189d5d8a2c4d8d4b00a4fa"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceCdNcmdDiskReady",
@@ -49,7 +47,6 @@
     "first": "27bdff20",
     "sha1": "9cb915b65ba4c357263c9c2ca20ae2be663ff83e"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -64,7 +61,6 @@
     "first": "27bdff60",
     "sha1": "3360900f1fef58567bd8706df92d22cd386f3ef2"
    },
-   "learned_from": "SLUS_214.23",
    "anchors": [
     {
      "name": "sceRead",
@@ -83,7 +79,6 @@
     "first": "27bdff60",
     "sha1": "5ce1c79ecade344dd97c275805299536b1aff78d"
    },
-   "learned_from": "SLUS_213.88",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -98,7 +93,6 @@
     "first": "27bdff20",
     "sha1": "152174ac300d952ec0ff9fb745dd35314a5fbb56"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceWrite",
@@ -113,7 +107,6 @@
     "first": "27bdffc0",
     "sha1": "c8d7740c5ac507780468801de47bb5ddc89c3ed8"
    },
-   "learned_from": "SLUS_214.23",
    "anchors": [
     {
      "name": "sceRead",
@@ -132,7 +125,6 @@
     "first": "27bdff70",
     "sha1": "8bcd3c18eca235edc60ec39017e6969101f0c151"
    },
-   "learned_from": "SLUS_214.23",
    "anchors": [
     {
      "name": "sceRead",
@@ -151,7 +143,6 @@
     "first": "27bdff70",
     "sha1": "19f3c43ee26634f65992b8e0a1b3ba537dcafccb"
    },
-   "learned_from": "SLUS_213.88",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -166,7 +157,6 @@
     "first": "27bdff30",
     "sha1": "2ee3f907f7a22ffb753b3da8270c590abc0d5b41"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -181,7 +171,6 @@
     "first": "27bdffb0",
     "sha1": "54e6e7e7a6fe9f94696b62fe75dda246f428ea38"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceFsReset",
@@ -196,7 +185,6 @@
     "first": "27bdffc0",
     "sha1": "0bde39ecd06a7ffea408ccf152c0ab3f6804a8bb"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceFsReset",
@@ -211,7 +199,6 @@
     "first": "27bdff30",
     "sha1": "29db251ccd4a8ef18dbbef3e339d3aba7dee0bb8"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceWrite",
@@ -226,7 +213,6 @@
     "first": "27bdff30",
     "sha1": "5fb3c0d259f772d7037ca43bd35a07ff67607f43"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -241,11 +227,66 @@
     "first": "27bdff20",
     "sha1": "982847951ecceb969c0244d56c7add5d27151162"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",
      "offset": 6224
+    }
+   ]
+  },
+  {
+   "name": "sceMpegAddCallback",
+   "sig": {
+    "n": 13,
+    "first": "24020000",
+    "sha1": "4b1382b3399c48427da3b0d3037a17d000a61372"
+   },
+   "anchors": [
+    {
+     "name": "sceMpegReset",
+     "offset": 152
+    }
+   ]
+  },
+  {
+   "name": "sceMpegAddStrCallback",
+   "sig": {
+    "n": 76,
+    "first": "8c8b0000",
+    "sha1": "a04f1047989ff686c4312a9d877c81fa70c8d20e"
+   },
+   "anchors": [
+    {
+     "name": "sceMpegDemuxPssRing",
+     "offset": 1024
+    }
+   ]
+  },
+  {
+   "name": "sceMpegClearRefBuff",
+   "sig": {
+    "n": 21,
+    "first": "8c830000",
+    "sha1": "7889f5ea22bcc3943f286c3d751225cf4c36765f"
+   },
+   "anchors": [
+    {
+     "name": "sceMpegAddCallback",
+     "offset": 384
+    }
+   ]
+  },
+  {
+   "name": "sceMpegCreate",
+   "sig": {
+    "n": 142,
+    "first": "27bdffb0",
+    "sha1": "f10661ca7907ec837f62ded4d2580ef853a8a076"
+   },
+   "anchors": [
+    {
+     "name": "sceSdRemote",
+     "offset": 1120
     }
    ]
   },
@@ -256,7 +297,6 @@
     "first": "03e00008",
     "sha1": "a4a8cdc2599d57d408a7e1dda502fd046153899e"
    },
-   "learned_from": "SLUS_215.90",
    "anchors": [
     {
      "name": "sceMpegInit",
@@ -269,13 +309,54 @@
    ]
   },
   {
+   "name": "sceMpegDemuxPssRing",
+   "sig": {
+    "n": 248,
+    "first": "27bdfeb0",
+    "sha1": "407fc48a83fb90d9131aebd32619ee1b39e5f1c0"
+   },
+   "anchors": [
+    {
+     "name": "sceMpegAddStrCallback",
+     "offset": -1024
+    }
+   ]
+  },
+  {
+   "name": "sceMpegGetPicture",
+   "sig": {
+    "n": 18,
+    "first": "27bdfff0",
+    "sha1": "495eba9a1fe1aee7569134e7a7b97bfffe2ffcdd"
+   },
+   "anchors": [
+    {
+     "name": "sceMpegReset",
+     "offset": -80
+    }
+   ]
+  },
+  {
+   "name": "sceMpegInit",
+   "sig": {
+    "n": 44,
+    "first": "27bdfff0",
+    "sha1": "71a26e4642b183a8ac0771c56b34e267624eaad6"
+   },
+   "anchors": [
+    {
+     "name": "sceMpegGetPicture",
+     "offset": -192
+    }
+   ]
+  },
+  {
    "name": "sceMpegIsEnd",
    "sig": {
     "n": 3,
     "first": "8c830000",
     "sha1": "f5c2bc61f6e168d8e16c4f57ebfb0f678d15868b"
    },
-   "learned_from": "SLUS_218.15",
    "anchors": [
     {
      "name": "sceMpegReset",
@@ -298,7 +379,6 @@
     "first": "8c830000",
     "sha1": "3434d6db9d6291c3cbf753e7f22635002a8c3c9d"
    },
-   "learned_from": "SLUS_214.23",
    "anchors": [
     {
      "name": "sceMpegReset",
@@ -311,13 +391,26 @@
    ]
   },
   {
+   "name": "sceMpegReset",
+   "sig": {
+    "n": 31,
+    "first": "27bdffe0",
+    "sha1": "1f04d633c44507ab6c816d3079b7c558cac637c8"
+   },
+   "anchors": [
+    {
+     "name": "sceMpegGetPicture",
+     "offset": 80
+    }
+   ]
+  },
+  {
    "name": "scePad2CreateSocket",
    "sig": {
     "n": 66,
     "first": "27bdff90",
     "sha1": "74e20a347a1ae539a66a253d46bc5eaf05836e3c"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceDevVif0Reset",
@@ -332,7 +425,6 @@
     "first": "27bdffe0",
     "sha1": "fd21dd8ba977fe7b9652633dbe16bcae1cd72ef1"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceDevVif0Reset",
@@ -347,7 +439,6 @@
     "first": "27bdffd0",
     "sha1": "40335d5fafb6da7cb671c09a91e3f31462cb96f3"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceDevVif0Reset",
@@ -362,7 +453,6 @@
     "first": "24030000",
     "sha1": "1f61a205bda42cae5d8c0b7883f46591bb5f6be9"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceDevVif0Reset",
@@ -377,7 +467,6 @@
     "first": "27bdffb0",
     "sha1": "760998a059d24c47f58902bc893a54aae428ac10"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceDevVif0Reset",
@@ -392,7 +481,6 @@
     "first": "24030000",
     "sha1": "4d82e28a33f93bdd8d852641b17bb998c78e4d56"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceDevVif0Reset",
@@ -407,7 +495,6 @@
     "first": "27bdffc0",
     "sha1": "96012af26c782c5416dc954effea77cc6a350020"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "sceDevVif0Reset",
@@ -422,7 +509,6 @@
     "first": "27bdffa0",
     "sha1": "f147f915b8172434e00951e58ac54875a829ccec"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "_sceFsSemInit",
@@ -437,7 +523,6 @@
     "first": "27bdff20",
     "sha1": "ddb3cb6b2998e5071a8a354a075ab580786bb023"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -452,7 +537,6 @@
     "first": "27bdff40",
     "sha1": "29b29e32ce71e7eaba6c2416810c4ccdcff2a1bf"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -467,7 +551,6 @@
     "first": "3c030000",
     "sha1": "0f749cfe44ec343a9b432fb93a06f86169d287d3"
    },
-   "learned_from": "SLUS_214.23",
    "anchors": [
     {
      "name": "sceSifAllocIopHeap",
@@ -482,7 +565,6 @@
     "first": "3c020000",
     "sha1": "f17faf3a611157355539f328e83eb27d052ff2dd"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceTtyInit",
@@ -501,7 +583,6 @@
     "first": "27bdffd0",
     "sha1": "e16fe7b60ad0d07b6d9cf6e82ace6a6282166b89"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "_sceSifLoadModuleBuffer",
@@ -520,7 +601,6 @@
     "first": "3c020000",
     "sha1": "47760f568f1cf6a164f3df6775d057dbdc4b4d74"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceTtyInit",
@@ -539,7 +619,6 @@
     "first": "27bdff70",
     "sha1": "87163cef3e03d7b1fbc4120db9fa9e980cbcec25"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "_sceSifLoadModuleBuffer",
@@ -554,7 +633,6 @@
     "first": "27bdffc0",
     "sha1": "032c78ee9474ee4a074e2ea69a8136dcefb54c9b"
    },
-   "learned_from": "SLUS_212.51",
    "anchors": [
     {
      "name": "_sceSifLoadModuleBuffer",
@@ -569,7 +647,6 @@
     "first": "27bdff40",
     "sha1": "65edf1fdc28b5214b57e575e8c9fff1bd49c1e1d"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",
@@ -584,7 +661,6 @@
     "first": "27bdff40",
     "sha1": "db1dbe4d8a6bb21e7a11ee41a8e535b821e7a48b"
    },
-   "learned_from": "CORE.ELF",
    "anchors": [
     {
      "name": "sceIoctl",

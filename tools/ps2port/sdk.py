@@ -145,7 +145,7 @@ def learn(elf, named, analyzer_known):
     out = []
     for name, addr in named.items():
         words = function_words(elf, addr)
-        entry = {'name': name, 'sig': signature(words), 'learned_from': elf.path.name}
+        entry = {'name': name, 'sig': signature(words)}   # no disc id is kept
         close = sorted((abs(a - addr), a, n) for n, a in analyzer_known.items() if a != addr and abs(a - addr) < 0x4000)
         if close:
             _, a, n = close[0]
