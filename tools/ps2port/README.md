@@ -27,6 +27,10 @@ python tools\ps2port\ps2port.py play --port <same folder>
 
 Each step skips itself when its output is current (`--force` redoes it); `prepare` runs everything before `compile`.
 
+`python tools/ps2port/settings_check.py --port DIR` checks that the launcher's settings reach the built game: it writes
+each key in `pc-settings.ini`, runs the game for a few seconds and reads the `[pc-menu] settings`, `[perf] game_fps` and
+`[port_gfx] Vulkan on ...` lines (frame limit, VSync, aspect, resolution, FXAA, filter, Vulkan with FSR or DLSS).
+
 ## Learning from runs
 
 `play` sets `PS2X_OBSERVE_DIR=<port>/observed`:

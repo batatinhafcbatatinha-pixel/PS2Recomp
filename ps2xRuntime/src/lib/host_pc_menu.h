@@ -294,6 +294,12 @@ void main() {
         systemPortuguese = lang && std::strncmp(lang, "pt", 2) == 0;
 #endif
         load();
+        // What pc-settings.ini (or the defaults) left in force, once, for tools/ps2port/settings_check.py.
+        std::cerr << "[pc-menu] settings: aspect " << (host_video::stretch ? 1 : 0) << ", filter " << filter << ", api "
+                  << graphicsApi << ", gpu " << gpuIndex << ", vsync " << vsync << ", fps_limit " << fpsLimit << ", res "
+                  << host_video::resolutionWidth << "x" << host_video::resolutionHeight << ", refresh "
+                  << host_video::refreshRate << ", fxaa " << fxaa << ", scale " << renderScale() << ", dlss_quality "
+                  << dlssQuality << ", volume " << volume << std::endl;
         bootGpuPreference = gpuPreference = host_os::gpuPreference();
         gpuName = host_os::gpuName();
         if (host_video::resolutionWidth > 0) host_video::apply(host_video::mode, false);
