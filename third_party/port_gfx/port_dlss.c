@@ -8,7 +8,7 @@
 
 static char g_error[256] = "port_dlss_d3d12_start was not called";
 
-typedef unsigned (*PfnInit)(unsigned long long, const wchar_t *, void *, const NgxFeatureInfo *, int);
+typedef unsigned (*PfnInit)(unsigned long long, const wchar_t *, void *, int);   /* NVSDK_NGX_D3D12_Init */
 typedef unsigned (*PfnParams)(NgxParameter **);
 typedef unsigned (*PfnDestroy)(NgxParameter *);
 typedef unsigned (*PfnCreate)(void *, int, NgxParameter *, void **);
@@ -47,9 +47,7 @@ int port_dlss_ready(void) { return d.ready; }
 
 int port_dlss_d3d12_start(void *device)
 {
-    static const wchar_t *paths[1];
     static wchar_t exe_dir[1024];
-    NgxFeatureInfo info;
     NgxParameter *caps = NULL;
     unsigned r;
     if (d.up)
@@ -83,11 +81,7 @@ int port_dlss_d3d12_start(void *device)
         if ((slash = wcsrchr(exe_dir, L'\\'))) *slash = 0;
     }
 #endif
-    paths[0] = exe_dir;   /* nvngx_dlss.dll next to the game */
-    memset(&info, 0, sizeof info);
-    info.paths.paths = paths;
-    info.paths.count = 1;
-    r = d.init(0x5047u, exe_dir, device, &info, NGX_VERSION_API);
+    r = d.init(0x5047u, exe_dir, device, NGX_VERSION_API);   /* nvngx_dlss.dll next to the game */
     if (!NGX_OK(r)) {
         snprintf(g_error, sizeof g_error, "NGX did not start (0x%08X)", r);
         return 0;

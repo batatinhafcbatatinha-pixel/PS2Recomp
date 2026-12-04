@@ -161,8 +161,9 @@ typedef struct NgxResource {
     int type;              /* 0: image view */
     unsigned char read_write;
 } NgxResource;
+/* NVSDK_NGX_VULKAN_Init_Ext2 (the driver's export; its last argument is an optional parameter block) */
 typedef unsigned (*PfnNgxInit)(unsigned long long, const wchar_t *, VkInstance, VkPhysicalDevice, VkDevice,
-                               PFN_vkGetInstanceProcAddr, PFN_vkGetDeviceProcAddr, const NgxFeatureInfo *, int);
+                               PFN_vkGetInstanceProcAddr, PFN_vkGetDeviceProcAddr, int, const NgxParameter *);
 typedef unsigned (*PfnNgxParams)(NgxParameter **);
 typedef unsigned (*PfnNgxCreate1)(VkDevice, VkCommandBuffer, int, NgxParameter *, void **);
 typedef unsigned (*PfnNgxEvaluate)(VkCommandBuffer, const void *, const NgxParameter *, void *);
@@ -205,25 +206,16 @@ static const char *const kNgxDeviceExtensions[] = {
 };
 
 
-/* PORT_GFX_NGX_LOG=1: what the NGX runtime says, on stderr. */
-static void ngx_log(const char *message, int level, int feature)
-{
-    (void)level; (void)feature;
-    fprintf(stderr, "[ngx] %s", message ? message : "");
-}
-
 static int ngx_start(void)
 {
-    static const wchar_t *paths[1];
     static wchar_t exe_dir[1024];
-    NgxFeatureInfo info;
     NgxParameter *caps = NULL;
     unsigned r;
     if (!(ngx.library = ngx_load())) {
         snprintf(g_error, sizeof g_error, "DLSS: no NVIDIA NGX runtime (_nvngx.dll) on this machine");
         return 0;
     }
-    ngx.init = (PfnNgxInit)NGX_SYM(ngx.library, "NVSDK_NGX_VULKAN_Init");
+    ngx.init = (PfnNgxInit)NGX_SYM(ngx.library, "NVSDK_NGX_VULKAN_Init_Ext2");
     ngx.capability = (PfnNgxParams)NGX_SYM(ngx.library, "NVSDK_NGX_VULKAN_GetCapabilityParameters");
     ngx.allocate = (PfnNgxParams)NGX_SYM(ngx.library, "NVSDK_NGX_VULKAN_AllocateParameters");
     ngx.destroy = (unsigned (*)(NgxParameter *))NGX_SYM(ngx.library, "NVSDK_NGX_VULKAN_DestroyParameters");
@@ -246,16 +238,9 @@ static int ngx_start(void)
         if (slash) *slash = 0;
     }
 #endif
-    paths[0] = exe_dir;   /* nvngx_dlss.dll next to the game */
-    memset(&info, 0, sizeof info);
-    info.paths.paths = paths;
-    info.paths.count = 1;
-    if (getenv("PORT_GFX_NGX_LOG")) {
-        info.logging.callback = (void *)ngx_log;
-        info.logging.minimum_level = 2;
-    }
-    r = ngx.init(0x5047u /* any id: DLSS needs none registered */, exe_dir, g.instance, g.physical, g.device,
-                 vkGetInstanceProcAddr_, vkGetDeviceProcAddr_, &info, NGX_VERSION_API);
+    /* any id: DLSS needs none registered; nvngx_dlss.dll next to the game */
+    r = ngx.init(0x5047u, exe_dir, g.instance, g.physical, g.device, vkGetInstanceProcAddr_, vkGetDeviceProcAddr_,
+                 NGX_VERSION_API, NULL);
     if (!NGX_OK(r)) {
         snprintf(g_error, sizeof g_error, "DLSS: NGX did not start (0x%08X)", r);
         return 0;

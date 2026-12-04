@@ -13,10 +13,6 @@
 #include <windows.h>
 #endif
 
-typedef struct NgxPathList { const wchar_t *const *paths; unsigned int count; } NgxPathList;
-typedef struct NgxLogging { void *callback; int minimum_level; unsigned char disable_other_sinks; } NgxLogging;
-typedef struct NgxFeatureInfo { NgxPathList paths; void *internal; NgxLogging logging; } NgxFeatureInfo;
-
 /* NVSDK_NGX_Parameter is a C++ interface built with MSVC: overloads of one name share a slot group, in reverse
  * declaration order. Its methods are reached through that vtable. */
 enum {
@@ -41,7 +37,11 @@ static inline int ngx_get_i(const NgxParameter *p, const char *k, int def)
 }
 
 #define NGX_OK(r) ((((unsigned)(r)) & 0xFFF00000u) != 0xBAD00000u)
-#define NGX_VERSION_API 0x14
+/* NVSDK_NGX_Version_API of the DLSS SDK whose nvngx_dlss.dll the launcher stages (310.x: 0x15). It is the last
+ * argument of the driver's own NVSDK_NGX_*_Init exports, which take no feature info: the variants with paths and
+ * logging belong to NVIDIA's static library. Passing a pointer where the driver reads the version made newer NGX
+ * cores refuse to start with 0xBAD0000C (out of date). The driver looks for nvngx_dlss.dll next to the game. */
+#define NGX_VERSION_API 0x15
 #define NGX_FEATURE_SUPER_SAMPLING 1
 #define NGX_FLAG_MV_LOW_RES 2
 #define NGX_FLAG_AUTO_EXPOSURE 64
