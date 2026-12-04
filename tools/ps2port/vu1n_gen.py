@@ -2,11 +2,11 @@
 
 usage: python -I tools/vu1/vu1n_gen.py <out dir> <micro-memory dir or .bin files...> [--heads heads.txt] [--parts N]
 
-Reads the captured 16 KB VU1 micro-memories (GOW_VU1_CAPTURA), splits them into basic blocks (same rule as
+Reads the captured 16 KB VU1 micro-memories (PS2X_VU1_CAPTURA), splits them into basic blocks (same rule as
 VU1Interpreter's nativeExtent in ps2_vu1_native.inl) and writes straight-line C++ for each distinct (pc, words) block:
 immediate semantics, no cycle model, MAC flags only where they can be observed. Output: vu1n_part<k>.cpp. The exact engine
-(ps2_vu1_core.cpp) remains the fallback for every block that is not here and the oracle for GOW_VU1N_VERIFY.
-heads.txt (optional): extra entry pcs (hex, one per line), e.g. misses logged by GOW_VU1N_DIAG.
+(ps2_vu1_core.cpp) remains the fallback for every block that is not here and the oracle for PS2X_VU1N_VERIFY.
+heads.txt (optional): extra entry pcs (hex, one per line), e.g. misses logged by PS2X_VU1N_DIAG.
 """
 import os
 import struct

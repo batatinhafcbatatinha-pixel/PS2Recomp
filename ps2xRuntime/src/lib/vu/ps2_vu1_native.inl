@@ -221,7 +221,7 @@ void VU1NativeAccess::xgkick(VU1NativeCtx &n, uint32_t rel, uint32_t qwordAddres
             uint8_t *dst = vu.m_xgkick.packet.data();
             const uint32_t first = src & (size - 1u);
             const uint32_t head = std::min(total, size - first);
-            static const bool kickPrimDiag = std::getenv("GOW_VU1_KICKPRIM") != nullptr; // finishXgkick reports it
+            static const bool kickPrimDiag = std::getenv("PS2X_VU1_KICKPRIM") != nullptr; // finishXgkick reports it
             if (head == total && vu.m_activeMemory && !vu.m_verifySilent && !kickPrimDiag)
             {
                 // in one piece in VU memory: no copy on the way to the GS queue
@@ -832,7 +832,7 @@ bool VU1Interpreter::runNative(StepContext &context)
     ctx.clipRing = &ns.clipRing;
 
     // PS2X_VU1N_SKIP=<pc>[,<pc>...]: VU1 blocks starting at these pcs run on the exact engine (a game's native
-    // block that GOW_VU1N_VERIFY reports as differing, e.g. FlatOut 2's car shader block 0x7A8).
+    // block that PS2X_VU1N_VERIFY reports as differing, e.g. FlatOut 2's car shader block 0x7A8).
     static const std::vector<uint32_t> skipPcs = []
     {
         std::vector<uint32_t> list;
@@ -1050,10 +1050,10 @@ bool VU1Interpreter::runNative(StepContext &context)
     return handled;
 }
 
-// GOW_VU1N_RECORD=<file> [GOW_VU1N_RECORD_N=4000, GOW_VU1N_RECORD_STRIDE=7, GOW_VU1N_RECORD_SKIP=0 (runs skipped first, to
+// PS2X_VU1N_RECORD=<file> [PS2X_VU1N_RECORD_N=4000, PS2X_VU1N_RECORD_STRIDE=7, PS2X_VU1N_RECORD_SKIP=0 (runs skipped first, to
 // record a later part of a zone run; ~76k runs per second in gameplay)]: every STRIDE-th VU1 program run, the input
 // (VU1State, micro memory, data memory) and a bit-exact hash of the native result (state, data memory, GIF packets) are
-// appended to <file>. GOW_VU1N_REPLAY=<file>: on the first VU1 run, every record is executed by this build's native
+// appended to <file>. PS2X_VU1N_REPLAY=<file>: on the first VU1 run, every record is executed by this build's native
 // blocks and its hash compared with the recorded one -> "[vu1n-replay] N records, M differ". Proves that a change of the
 // generator / runtime keeps the output bit-identical.
 namespace
@@ -1067,7 +1067,7 @@ namespace
         uint8_t code[PS2_VU1_CODE_SIZE];
         uint8_t data[16384];
     };
-    uint64_t g_vu1nReplayNs = 0; // time spent in the native runs of the replay (GOW_VU1N_REPLAY_REPS timing)
+    uint64_t g_vu1nReplayNs = 0; // time spent in the native runs of the replay (PS2X_VU1N_REPLAY_REPS timing)
     inline uint64_t fnvBytes(uint64_t h, const void *p, size_t n)
     {
         const uint8_t *b = static_cast<const uint8_t *>(p);
@@ -1118,8 +1118,8 @@ uint64_t VU1NativeAccess::silentNativeHash(VU1Interpreter &vu, void *contextPtr)
 void VU1NativeAccess::recordReplay(VU1Interpreter &vu, void *contextPtr, uint32_t maxCycles)
 {
     auto &context = *static_cast<VU1Interpreter::StepContext *>(contextPtr);
-    static const char *recPath = std::getenv("GOW_VU1N_RECORD");
-    static const char *repPath = std::getenv("GOW_VU1N_REPLAY");
+    static const char *recPath = std::getenv("PS2X_VU1N_RECORD");
+    static const char *repPath = std::getenv("PS2X_VU1N_REPLAY");
     if ((!recPath && !repPath) || context.dataSize != 16384u || context.codeSize != PS2_VU1_CODE_SIZE)
         return;
     if (repPath)
@@ -1137,7 +1137,7 @@ void VU1NativeAccess::recordReplay(VU1Interpreter &vu, void *contextPtr, uint32_
         auto rec = std::make_unique<Vu1nRecord>();
         VU1Interpreter saved(vu);
         unsigned total = 0, differ = 0;
-        static const unsigned reps = std::getenv("GOW_VU1N_REPLAY_REPS") ? static_cast<unsigned>(std::atoi(std::getenv("GOW_VU1N_REPLAY_REPS"))) : 1u;
+        static const unsigned reps = std::getenv("PS2X_VU1N_REPLAY_REPS") ? static_cast<unsigned>(std::atoi(std::getenv("PS2X_VU1N_REPLAY_REPS"))) : 1u;
         auto scratch = std::make_unique<Vu1nRecord>();
         uint64_t timedNs = 0;
         while (std::fread(rec.get(), sizeof(Vu1nRecord), 1, f) == 1)
@@ -1173,9 +1173,9 @@ void VU1NativeAccess::recordReplay(VU1Interpreter &vu, void *contextPtr, uint32_
         std::fprintf(stderr, "[vu1n-replay] %u records, %u differ\n", total, differ);
         return;
     }
-    static const unsigned limit = std::getenv("GOW_VU1N_RECORD_N") ? static_cast<unsigned>(std::atoi(std::getenv("GOW_VU1N_RECORD_N"))) : 4000u;
-    static const unsigned stride = std::getenv("GOW_VU1N_RECORD_STRIDE") ? static_cast<unsigned>(std::atoi(std::getenv("GOW_VU1N_RECORD_STRIDE"))) : 7u;
-    static const unsigned long long skip = std::getenv("GOW_VU1N_RECORD_SKIP") ? std::strtoull(std::getenv("GOW_VU1N_RECORD_SKIP"), nullptr, 10) : 0ull;
+    static const unsigned limit = std::getenv("PS2X_VU1N_RECORD_N") ? static_cast<unsigned>(std::atoi(std::getenv("PS2X_VU1N_RECORD_N"))) : 4000u;
+    static const unsigned stride = std::getenv("PS2X_VU1N_RECORD_STRIDE") ? static_cast<unsigned>(std::atoi(std::getenv("PS2X_VU1N_RECORD_STRIDE"))) : 7u;
+    static const unsigned long long skip = std::getenv("PS2X_VU1N_RECORD_SKIP") ? std::strtoull(std::getenv("PS2X_VU1N_RECORD_SKIP"), nullptr, 10) : 0ull;
     static unsigned long long seen = 0;
     static unsigned written = 0;
     if (written >= limit || seen++ < skip || ((seen - skip) % stride) != 0u)

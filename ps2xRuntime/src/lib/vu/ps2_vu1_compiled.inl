@@ -1126,10 +1126,10 @@ struct VU1CompiledAccess
     {
         if (!vu.blockPreconditions(c, pc, words, bytes))
             return false;
-        // GOW-Port: GOW_VU1C_EXCLUIR=xgkick|flags (diagnostico): no usar bloques con XGKICK o con lectores de
+        // GOW-Port: PS2X_VU1C_EXCLUIR=xgkick|flags (diagnostico): no usar bloques con XGKICK o con lectores de
         // flags MAC/estado (FMEQ/FMAND/FMOR/FSEQ/FSAND/FSOR); esos pares van sueltos.
         static const int exclude = [] {
-            const char *v = std::getenv("GOW_VU1C_EXCLUIR");
+            const char *v = std::getenv("PS2X_VU1C_EXCLUIR");
             return !v ? 0 : std::strcmp(v, "xgkick") == 0 ? 1 : std::strcmp(v, "flags") == 0 ? 2 : 0;
         }();
         if (exclude != 0)
@@ -1144,9 +1144,9 @@ struct VU1CompiledAccess
                 if (exclude == 2 && (op == 0x14u || op == 0x16u || op == 0x17u || op == 0x18u || op == 0x1Au || op == 0x1Bu))
                     return false;
             }
-        // GOW_VU1C_VERIFICAR=<N>: verifica uno de cada N bloques (copiar el interprete es caro).
+        // PS2X_VU1C_VERIFICAR=<N>: verifica uno de cada N bloques (copiar el interprete es caro).
         static const unsigned long verifyEvery = [] {
-            const char *v = std::getenv("GOW_VU1C_VERIFICAR");
+            const char *v = std::getenv("PS2X_VU1C_VERIFICAR");
             return v ? std::max(1ul, std::strtoul(v, nullptr, 10)) : 0ul;
         }();
         static unsigned long verifyCount = 0;

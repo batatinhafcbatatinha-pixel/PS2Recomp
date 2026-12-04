@@ -444,12 +444,12 @@ void GSThreadedBackend::TextureFlush()
     Enqueue(Op::TextureFlush, nullptr, 0u);
 }
 
-// GOW-Port: GOW_GS_FINISH_ASINCRONO=1 (opcional, desactivado por defecto) encola FINISH en el hilo del GS
+// GOW-Port: PS2X_GS_FINISH_ASINCRONO=1 (opcional, desactivado por defecto) encola FINISH en el hilo del GS
 // sin esperar ni glFinish: el EE ve el bit FINISH enseguida. Las lecturas de VRAM desde el EE ya sincronizan
 // por su cuenta (RunOnWorker) y el hilo del GS conserva el orden de los comandos.
 static bool gowFinishAsync()
 {
-    static const bool on = [] { const char *v = std::getenv("GOW_GS_FINISH_ASINCRONO"); return v && v[0] == '1'; }();
+    static const bool on = [] { const char *v = std::getenv("PS2X_GS_FINISH_ASINCRONO"); return v && v[0] == '1'; }();
     return on;
 }
 

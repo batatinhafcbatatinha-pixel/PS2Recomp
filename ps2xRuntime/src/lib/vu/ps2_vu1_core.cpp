@@ -38,7 +38,7 @@
 
 namespace
 {
-    // GOW-Port: GOW_XGKICK_IMMEDIATE se lee una vez (-1 = sin leer). getenv recorre el entorno
+    // GOW-Port: PS2X_XGKICK_IMMEDIATE se lee una vez (-1 = sin leer). getenv recorre el entorno
     // completo; leerlo en cada XGKICK ocupaba un tercio del hilo del juego (ucrtbase!strchr).
     std::atomic<int> g_xgkickImmediate{-1};
 
@@ -47,7 +47,7 @@ namespace
         int value = g_xgkickImmediate.load(std::memory_order_relaxed);
         if (value < 0)
         {
-            const char *setting = std::getenv("GOW_XGKICK_IMMEDIATE");
+            const char *setting = std::getenv("PS2X_XGKICK_IMMEDIATE");
             value = (setting && std::strcmp(setting, "1") == 0) ? 1 : 0;
             g_xgkickImmediate.store(value, std::memory_order_relaxed);
         }
@@ -1056,9 +1056,9 @@ void VU1Interpreter::commitReadyPipelines()
 
 namespace
 {
-    // GOW-Port: progressXgkick corre en cada ciclo de un XGKICK; leer GOW_VIF_DIAG una vez fuera de la
+    // GOW-Port: progressXgkick corre en cada ciclo de un XGKICK; leer PS2X_VIF_DIAG una vez fuera de la
     // función evita la comprobación de inicialización de un static local en cada llamada.
-    const bool g_xgkickTrace = std::getenv("GOW_VIF_DIAG") != nullptr;
+    const bool g_xgkickTrace = std::getenv("PS2X_VIF_DIAG") != nullptr;
 }
 
 void VU1Interpreter::progressXgkick()
@@ -1074,7 +1074,7 @@ void VU1Interpreter::progressXgkick()
         uint64_t lo = 0u, hi = 0u;
         std::memcpy(&lo, m_xgkick.packet.data() + offset, 8u);
         std::memcpy(&hi, m_xgkick.packet.data() + offset + 8u, 8u);
-        std::fprintf(stderr, "[gow-xgkick:reject] reason=%s pc=0x%X source=0x%X offset=0x%X lo=%016llX hi=%016llX\n",
+        std::fprintf(stderr, "[ps2x-xgkick:reject] reason=%s pc=0x%X source=0x%X offset=0x%X lo=%016llX hi=%016llX\n",
                      reason, m_state.pc, m_xgkick.sourceAddress, offset,
                      static_cast<unsigned long long>(lo), static_cast<unsigned long long>(hi));
     };
@@ -1123,7 +1123,7 @@ void VU1Interpreter::progressXgkick()
                 {
                     uint64_t tagHi = 0u;
                     std::memcpy(&tagHi, m_xgkick.packet.data() + qwordOffset + 8u, sizeof(tagHi));
-                    std::fprintf(stderr, "[gow-xgkick] tag=%u pc=0x%X source=0x%X offset=0x%X lo=%016llX hi=%016llX\n",
+                    std::fprintf(stderr, "[ps2x-xgkick] tag=%u pc=0x%X source=0x%X offset=0x%X lo=%016llX hi=%016llX\n",
                                  tags, m_state.pc, m_xgkick.sourceAddress, qwordOffset,
                                  static_cast<unsigned long long>(tagLo), static_cast<unsigned long long>(tagHi));
                 }
@@ -1175,7 +1175,7 @@ void ps2VifWriteUnpackHistory(FILE *file);
 
 namespace
 {
-    // GOW_VU1N_VERIFY: GIF packets produced by a silent (A/B) run, for comparison.
+    // PS2X_VU1N_VERIFY: GIF packets produced by a silent (A/B) run, for comparison.
     bool g_vuVerifyCapture = false;
     std::vector<uint8_t> g_vuVerifyPackets;
 }
@@ -1192,9 +1192,9 @@ void VU1Interpreter::finishXgkick()
         return;
     }
 
-    // GOW_VU1_KICKPRIM=<hex prim>: debug, for XGKICK packets with a GIF tag that sets that PRIM (PRE = 1), print the VU1 PC,
+    // PS2X_VU1_KICKPRIM=<hex prim>: debug, for XGKICK packets with a GIF tag that sets that PRIM (PRE = 1), print the VU1 PC,
     // the source address and how many XYZ2 vertices of those tags kick (ADC = 0) or not
-    static const long kickPrim = std::getenv("GOW_VU1_KICKPRIM") ? std::strtol(std::getenv("GOW_VU1_KICKPRIM"), nullptr, 16) : -1;
+    static const long kickPrim = std::getenv("PS2X_VU1_KICKPRIM") ? std::strtol(std::getenv("PS2X_VU1_KICKPRIM"), nullptr, 16) : -1;
     if (kickPrim >= 0)
     {
         static int kickShown = 0;
@@ -1209,7 +1209,7 @@ void VU1Interpreter::finishXgkick()
             off += 16u;
             const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu), flg = static_cast<uint32_t>((lo >> 58) & 3u);
             const uint32_t nreg = ((lo >> 60) & 0xFu) ? static_cast<uint32_t>((lo >> 60) & 0xFu) : 16u;
-            // 0x800 (GOW_VU1_KICKPRIM=800) matches any tag, PRE set or not.
+            // 0x800 (PS2X_VU1_KICKPRIM=800) matches any tag, PRE set or not.
             const bool tagMatch = kickPrim == 0x800 || (((lo >> 46) & 1u) != 0u && static_cast<long>((lo >> 47) & 0x7FFu) == kickPrim);
             match = match || tagMatch;
             if (flg == 0u)
@@ -1226,7 +1226,7 @@ void VU1Interpreter::finishXgkick()
                         std::memcpy(&z, pk + off + 8u, 4u);
                         static int badDumps = 0;
                         static const auto dumpEpoch = std::chrono::steady_clock::now();
-                        static const double dumpAfter = std::getenv("GOW_VU1_NEGZ_AFTER") ? std::atof(std::getenv("GOW_VU1_NEGZ_AFTER")) : 0.0;
+                        static const double dumpAfter = std::getenv("PS2X_VU1_NEGZ_AFTER") ? std::atof(std::getenv("PS2X_VU1_NEGZ_AFTER")) : 0.0;
                         const bool dumpTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - dumpEpoch).count() >= dumpAfter;
                         if (!((w3 >> 15) & 1u) && (z & 0x80000000u) && badDumps < 4 && m_activeVuData && dumpTime)
                         {
@@ -1899,8 +1899,8 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
         if (!pair.iBit && (pair.lower >> 25) == 0x15u) // FSSET
             m_statusQuiet = false;
     }
-    // GOW-Port: GOW_VU1C_FLAGS_VIVOS=1 calcula siempre los flags de las FMAC "muertas" de los bloques (diagnostico).
-    static const bool liveFlags = std::getenv("GOW_VU1C_FLAGS_VIVOS") != nullptr;
+    // GOW-Port: PS2X_VU1C_FLAGS_VIVOS=1 calcula siempre los flags de las FMAC "muertas" de los bloques (diagnostico).
+    static const bool liveFlags = std::getenv("PS2X_VU1C_FLAGS_VIVOS") != nullptr;
     if (liveFlags)
         m_statusQuiet = false;
 }
@@ -2014,8 +2014,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     StepContext context{vuCode, codeSize, vuData, dataSize, &gs, memory, m_cycle + maxCycles, false};
     m_lastRunHitBudget = false; // GOW-Port: funciona también con un despachador compilado.
     const uint32_t runStartPc = m_state.pc;
-    // GOW_VU1_STARTMAC=1: debug, the MAC and clip flags a startPc 0 program starts with (committed / with pending writes)
-    static const bool startMacLog = std::getenv("GOW_VU1_STARTMAC") != nullptr;
+    // PS2X_VU1_STARTMAC=1: debug, the MAC and clip flags a startPc 0 program starts with (committed / with pending writes)
+    static const bool startMacLog = std::getenv("PS2X_VU1_STARTMAC") != nullptr;
     static unsigned startMacShown = 0;
     if (startMacLog && m_unit == Unit::VU1 && m_state.pc == 0u && startMacShown < 4000u && (startMacShown++ % 50u) == 0u)
     {
@@ -2024,19 +2024,19 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         std::fprintf(stderr, "[vu1-startmac] ours mac=%x clip=%x (after committing pending: mac=%x clip=%x)\n", m_state.mac & 0xFFFFu,
                      m_state.clip & 0xFFFFFFu, probe.m_state.mac & 0xFFFFu, probe.m_state.clip & 0xFFFFFFu);
     }
-    // GOW-Port: GOW_VU1_STATS=1 prints, every 5 s, MSCAL runs, VU1 cycles, interpreted steps and host time in run().
-    static const bool vuStats = std::getenv("GOW_VU1_STATS") != nullptr;
+    // GOW-Port: PS2X_VU1_STATS=1 prints, every 5 s, MSCAL runs, VU1 cycles, interpreted steps and host time in run().
+    static const bool vuStats = std::getenv("PS2X_VU1_STATS") != nullptr;
     const uint64_t statCycle0 = vuStats ? m_cycle : 0u;
     const auto statT0 = vuStats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     uint64_t interpretedSteps = 0u;
-    // GOW_VU1_CAPTURA also captures here: with the native loop first, compiledProgramFor() is not reached.
+    // PS2X_VU1_CAPTURA also captures here: with the native loop first, compiledProgramFor() is not reached.
     // VU0 micromemory too (4 KB images): vu1n_gen pads them and the native blocks are keyed by content, so VCALLMS
     // programs (MotorStorm AE's vertex morph runs ~2 M VU0 programs per minute) leave the exact interpreter.
     const bool captureVu1 = m_unit == Unit::VU1 && memory != nullptr && vuCode == memory->getVU1Code() && codeSize == PS2_VU1_CODE_SIZE;
     const bool captureVu0 = m_unit == Unit::VU0 && memory != nullptr && vuCode == memory->getVU0Code() && codeSize == PS2_VU0_CODE_SIZE;
     if (captureVu1 || captureVu0)
     {
-        static const char *captureDir = std::getenv("GOW_VU1_CAPTURA");
+        static const char *captureDir = std::getenv("PS2X_VU1_CAPTURA");
         static uint64_t capturedGeneration[2] = {~0ull, ~0ull};
         uint64_t &lastGeneration = capturedGeneration[captureVu0 ? 1 : 0];
         const uint64_t generation = captureVu0 ? memory->getVU0CodeGeneration() : memory->getVU1CodeGeneration();
@@ -2130,15 +2130,15 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     };
     if (!m_native)
         m_native = new NativeState();
-    // GOW_VU0_NATIVE_OFF=1: VU0 microprograms (VCALLMS) on the exact interpreter, VU1 stays native (diagnostic).
-    static const bool vu0NativeOff = std::getenv("GOW_VU0_NATIVE_OFF") != nullptr;
+    // PS2X_VU0_NATIVE_OFF=1: VU0 microprograms (VCALLMS) on the exact interpreter, VU1 stays native (diagnostic).
+    static const bool vu0NativeOff = std::getenv("PS2X_VU0_NATIVE_OFF") != nullptr;
     const bool nativeUnit = m_native->enabled && vuData && !(vu0NativeOff && m_unit == Unit::VU0) &&
                             codeSize == (m_unit == Unit::VU1 ? PS2_VU1_CODE_SIZE : PS2_VU0_CODE_SIZE);
     if (m_unit == Unit::VU1 && nativeUnit)
         VU1NativeAccess::recordReplay(*this, &context, maxCycles);
     // Allow bounded verification to start at gameplay instead of exhausting its
     // sample budget on the boot/menu programs.
-    static const double verifyAt = std::getenv("GOW_VU1N_VERIFY_AT") ? std::atof(std::getenv("GOW_VU1N_VERIFY_AT")) : 0.0;
+    static const double verifyAt = std::getenv("PS2X_VU1N_VERIFY_AT") ? std::atof(std::getenv("PS2X_VU1N_VERIFY_AT")) : 0.0;
     static const auto verifyStart = std::chrono::steady_clock::now();
     const bool verifyReady = verifyAt <= 0.0 || std::chrono::duration<double>(std::chrono::steady_clock::now() - verifyStart).count() >= verifyAt;
     if (nativeUnit && m_native->verifyLeft != 0u && verifyReady)
@@ -2286,9 +2286,9 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         if (!why.empty())
         {
             ++bad;
-            static const char *bisectPcEnv = std::getenv("GOW_VU1N_BISECT_PC"); // only programs starting here (hex)
+            static const char *bisectPcEnv = std::getenv("PS2X_VU1N_BISECT_PC"); // only programs starting here (hex)
             const bool bisectPcOk = !bisectPcEnv || std::strtoul(bisectPcEnv, nullptr, 16) == startPc;
-            const bool bisectMismatch = bisectPcOk && (why.find("0000ffff") != std::string::npos || std::getenv("GOW_VU1N_BISECT_ANY"));
+            const bool bisectMismatch = bisectPcOk && (why.find("0000ffff") != std::string::npos || std::getenv("PS2X_VU1N_BISECT_ANY"));
             if (reports++ < 40u || (bisectMismatch && bisected < 6u))
                 std::fprintf(stderr, "[vu1n-verify] run %u (bad %u) startPc=%x MISMATCH:%s\n", checked, bad, startPc, why.c_str());
             if (bisectMismatch && bisected++ < 6u)
@@ -2338,7 +2338,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                     }
                     differs(hi);
                     std::fprintf(stderr, "[vu1n-verify]   first bad block #%u at pc=%x\n", hi, m_native->trace.empty() ? 0u : m_native->trace.back());
-                    if (std::getenv("GOW_VU1N_DUMP"))
+                    if (std::getenv("PS2X_VU1N_DUMP"))
                     {
                         // the micro memory of the run, to disassemble the bad block
                         char codeName[64];
@@ -2419,8 +2419,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     m_lastRunHitBudget = !programEnded && !m_stopRequested && m_cycle >= context.budgetEnd; // GOW-Port
     commitReadyFlags(); // GOW-Port: el estado visible tras la ejecución
     m_state.cycles = m_cycle;
-    // GOW_VU1_STARTMAC=1 also counts the MAC flag a startPc 0 program ends with (A/B with PCSX2's interpreter)
-    static const bool endMacLog = std::getenv("GOW_VU1_STARTMAC") != nullptr;
+    // PS2X_VU1_STARTMAC=1 also counts the MAC flag a startPc 0 program ends with (A/B with PCSX2's interpreter)
+    static const bool endMacLog = std::getenv("PS2X_VU1_STARTMAC") != nullptr;
     static unsigned endMacCount[3] = {}, endMacRuns = 0;
     if (endMacLog && m_unit == Unit::VU1 && runStartPc == 0u && programEnded)
     {
@@ -2432,7 +2432,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     _mm_setcsr(previousCsr);
 }
 
-// GOW-Port: GOW_VU1C_VERIFICAR. Antes de un bloque compilado se ejecutan sus pares con el interprete desde el
+// GOW-Port: PS2X_VU1C_VERIFICAR. Antes de un bloque compilado se ejecutan sus pares con el interprete desde el
 // mismo estado, se guarda el resultado y se restaura todo; al acabar el bloque compilado se compara.
 // Se omiten los bloques con XGKICK o con un XGKICK en curso (efectos fuera de VU1).
 void VU1Interpreter::verifyBlockStart(StepContext &context, uint32_t pc, const uint32_t *words, size_t bytes)
@@ -2635,9 +2635,9 @@ VU1Interpreter::CompiledProgramFn VU1Interpreter::compiledProgramFor(uint8_t *vu
         m_compiledGeneration = generation;
         // Mantener al día la caché de decodificación (y m_statusUnread) aunque se use el código compilado.
         (void)getDecodedInstructionPairForPc(vuCode, codeSize, memory, 0u);
-        // GOW_VU1_CAPTURA=<carpeta>: guarda cada micromemoria distinta (entrada de generar_vu1). Son datos del
+        // PS2X_VU1_CAPTURA=<carpeta>: guarda cada micromemoria distinta (entrada de generar_vu1). Son datos del
         // juego: no se publican.
-        static const char *captureDir = std::getenv("GOW_VU1_CAPTURA");
+        static const char *captureDir = std::getenv("PS2X_VU1_CAPTURA");
         if (captureDir != nullptr)
         {
             char name[64];
@@ -2658,7 +2658,7 @@ VU1Interpreter::CompiledProgramFn VU1Interpreter::compiledProgramFor(uint8_t *vu
     return m_compiledEnabled ? g_compiledProgram.load(std::memory_order_acquire) : nullptr;
 }
 
-// GOW-Port: volver a leer las variables de entorno de VU1 (las pruebas cambian GOW_XGKICK_IMMEDIATE).
+// GOW-Port: volver a leer las variables de entorno de VU1 (las pruebas cambian PS2X_XGKICK_IMMEDIATE).
 void ps2Vu1ReloadEnvironmentOptions()
 {
     g_xgkickImmediate.store(-1, std::memory_order_relaxed);

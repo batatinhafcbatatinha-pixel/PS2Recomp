@@ -3,7 +3,7 @@
 // interlocked on an ordinary MULq, so FDIV results stay in the exact engine's pipeline entry and every reader asks for the
 // value visible at its issue cycle (VU1NativeAccess::qAt; EFU results and P likewise, pAt). The exact engine also handles
 // untranslated blocks and is the
-// oracle for GOW_VU1N_VERIFY.
+// oracle for PS2X_VU1N_VERIFY.
 #ifndef PS2_VU1_NATIVE_H
 #define PS2_VU1_NATIVE_H
 
@@ -182,9 +182,9 @@ struct VU1Interpreter::NativeState
     using FlagRing = VU1FlagRing;
     FlagRing macRing, clipRing;
     bool flagsInRings = false; // the rings hold the flag state (set at native entry, cleared when the exact engine continues)
-    bool enabled = std::getenv("GOW_VU1_NATIVE_OFF") == nullptr;
-    unsigned verifyLeft = std::getenv("GOW_VU1N_VERIFY") ? static_cast<unsigned>(std::atoi(std::getenv("GOW_VU1N_VERIFY"))) : 0u;
-    bool diag = std::getenv("GOW_VU1N_DIAG") != nullptr;
+    bool enabled = std::getenv("PS2X_VU1_NATIVE_OFF") == nullptr;
+    unsigned verifyLeft = std::getenv("PS2X_VU1N_VERIFY") ? static_cast<unsigned>(std::atoi(std::getenv("PS2X_VU1N_VERIFY"))) : 0u;
+    bool diag = std::getenv("PS2X_VU1N_DIAG") != nullptr;
     unsigned long long nativePairs = 0, nativeBlocks = 0, missBlocks = 0, nativeRuns = 0, codeChanges = 0, slotSetups = 0;
     std::unordered_map<uint32_t, unsigned> missPcs, missHits;
     unsigned limit = ~0u, count = 0; // verify bisection: native blocks allowed in this run
@@ -239,7 +239,7 @@ struct VU1NativeAccess
     // EFU unit, same model: P as read at rel, and an EFU operation issued at rel.
     static float pAt(VU1NativeCtx &n, uint32_t rel);
     static void callEfu(VU1NativeCtx &n, uint32_t rel, uint32_t pc, uint32_t lower, uint32_t upper);
-    // GOW_VU1N_RECORD / GOW_VU1N_REPLAY (bit-exact A/B of generator changes, see ps2_vu1_native.inl)
+    // PS2X_VU1N_RECORD / PS2X_VU1N_REPLAY (bit-exact A/B of generator changes, see ps2_vu1_native.inl)
     static void recordReplay(VU1Interpreter &vu, void *context, uint32_t maxCycles);
     static uint64_t silentNativeHash(VU1Interpreter &vu, void *context);
 };

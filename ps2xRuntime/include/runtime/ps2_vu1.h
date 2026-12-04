@@ -278,7 +278,7 @@ private:
     DecodedInstructionPair m_decodedScratch{}; // GOW-Port: pares fuera de la caché (se devuelven por referencia)
     // GOW-Port: VU1 escribe VF/VI/ACC al ejecutar en vez de encolarlos con su latencia. Equivale al modelo
     // con colas porque los lectores se detienen hasta que el registro está listo (m_vfReady...) y solo se
-    // confirma la última escritura emitida. GOW_VU1_COLAS=1 vuelve al modelo con colas.
+    // confirma la última escritura emitida. PS2X_VU1_COLAS=1 vuelve al modelo con colas.
     bool m_directRegisterWrites = false;
     bool m_compiledEnabled = true;
     uint64_t m_compiledGeneration = ~0ull;
@@ -290,7 +290,7 @@ private:
     // GOW-Port: además, nadie escribe el estado con FSSET; el código compilado puede omitir los flags de
     // una FMAC que nadie llega a ver (solo acumula sus bits pegajosos).
     bool m_statusQuiet = false;
-    // GOW-Port: GOW_VU1C_VERIFICAR=1 ejecuta cada bloque compilado tambien con el interprete y compara (diagnostico).
+    // GOW-Port: PS2X_VU1C_VERIFICAR=1 ejecuta cada bloque compilado tambien con el interprete y compara (diagnostico).
     uint32_t m_verifyLeft = 0;
     uint32_t m_verifyHead = 0;
     uint32_t m_verifyPairs = 0;

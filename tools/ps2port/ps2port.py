@@ -623,7 +623,7 @@ def game_env(port, args):
     # Saves next to the build data (<port>/mc0, or the --work folder), never inside game_files.
     env.setdefault('PS2X_MC_ROOT', str(port.observed.parent / 'mc0'))
     (port.observed.parent / 'mc0').mkdir(exist_ok=True)
-    env.setdefault('GOW_VU1_CAPTURA', str(port.observed / 'vu1'))
+    env.setdefault('PS2X_VU1_CAPTURA', str(port.observed / 'vu1'))
     # Guest code without a translation is translated and compiled while the game runs (needs the compiler).
     if not args.no_hot:
         vc = vc_env()

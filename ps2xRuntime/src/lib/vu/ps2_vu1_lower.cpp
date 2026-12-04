@@ -79,7 +79,7 @@ namespace
 // ============================================================================
 // Lower instructions
 // ============================================================================
-unsigned long long g_vuLowerHist[128]; // GOW-Port: GOW_VU1_STATS op histogram of the generic path
+unsigned long long g_vuLowerHist[128]; // GOW-Port: PS2X_VU1_STATS op histogram of the generic path
 void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSize, GS &gs, PS2Memory *memory, uint32_t upperInstr)
 {
     ++g_vuLowerHist[(instr >> 25) & 0x7Fu];
@@ -263,8 +263,8 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
         uint8_t is = VIS(instr);
         if (it != 0)
             m_state.vi[it] = (int32_t)(m_state.mac & (uint32_t)(uint16_t)m_state.vi[is]);
-        // GOW_VU1_FMANDPC=<hex pc>: debug, print the MAC flag FMAND reads at that pc (A/B with PCSX2's interpreter)
-        static const long fmandPc = std::getenv("GOW_VU1_FMANDPC") ? std::strtol(std::getenv("GOW_VU1_FMANDPC"), nullptr, 16) : -1;
+        // PS2X_VU1_FMANDPC=<hex pc>: debug, print the MAC flag FMAND reads at that pc (A/B with PCSX2's interpreter)
+        static const long fmandPc = std::getenv("PS2X_VU1_FMANDPC") ? std::strtol(std::getenv("PS2X_VU1_FMANDPC"), nullptr, 16) : -1;
         static int fmandShown = 0;
         if ((fmandPc == 0xFFFF || (fmandPc >= 0 && (static_cast<long>(m_state.pc) == fmandPc || static_cast<long>(m_state.pc) == fmandPc + 8))) && fmandShown < 40)
         {

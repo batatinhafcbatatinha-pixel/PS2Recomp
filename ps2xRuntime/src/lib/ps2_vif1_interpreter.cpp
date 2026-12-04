@@ -871,7 +871,7 @@ void PS2Memory::processVIF1Stream(const uint8_t *data, uint32_t sizeBytes)
 
             const bool zeroExtend = (imm & 0x4000u) != 0u;
             {
-                static const bool keepHistory = std::getenv("GOW_VU1_KICKPRIM") != nullptr;
+                static const bool keepHistory = std::getenv("PS2X_VU1_KICKPRIM") != nullptr;
                 if (keepHistory)
                 {
                     UnpackHistoryEntry &h = g_unpackHistory[g_unpackHistoryNext++ & 255u];

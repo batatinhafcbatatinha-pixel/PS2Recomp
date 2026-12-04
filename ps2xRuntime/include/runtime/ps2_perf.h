@@ -37,7 +37,7 @@ namespace ps2_perf
     inline bool enabled()
     {
         static const bool on = [] {
-            const char *value = std::getenv("GOW_PERF_DIAG");
+            const char *value = std::getenv("PS2X_PERF_DIAG");
             return value && std::strcmp(value, "1") == 0;
         }();
         return on;
@@ -45,7 +45,7 @@ namespace ps2_perf
     inline bool countFrames()
     {
         static const bool on = [] {
-            const char *value = std::getenv("GOW_PERF_DIAG");
+            const char *value = std::getenv("PS2X_PERF_DIAG");
             return value && (std::strcmp(value, "1") == 0 || std::strcmp(value, "frames") == 0);
         }();
         return on;
@@ -77,15 +77,15 @@ namespace ps2_perf
         Scope(const Scope &) = delete;
         Scope &operator=(const Scope &) = delete;
     };
-    // GOW-Port: GOW_DELTA_DIAG=1 = game-speed meter (idea from KIexster's ps2recomp-game-speed.patch).
-    // On every entry to GOW_PERF_FRAME_PC (vid::Flip, once per game frame) it adds the game's own frame
+    // GOW-Port: PS2X_DELTA_DIAG=1 = game-speed meter (idea from KIexster's ps2recomp-game-speed.patch).
+    // On every entry to PS2X_PERF_FRAME_PC (vid::Flip, once per game frame) it adds the game's own frame
     // step (float at 0x29C64C in SCUS-97399, seconds) and once per wall second prints
-    // [gow-speed] ... speed=<game seconds / wall seconds>: 1.00 = real time, >1 fast, <1 slow motion.
+    // [ps2x-speed] ... speed=<game seconds / wall seconds>: 1.00 = real time, >1 fast, <1 slow motion.
     // Guest code runs one function at a time, so the plain statics need no lock.
     inline bool deltaDiag()
     {
         static const bool on = [] {
-            const char *value = std::getenv("GOW_DELTA_DIAG");
+            const char *value = std::getenv("PS2X_DELTA_DIAG");
             return value && std::strcmp(value, "1") == 0;
         }();
         return on;
@@ -114,8 +114,8 @@ namespace ps2_perf
         std::string line;
         for (uint32_t i = 0; i < 24u; ++i)
             if (hist[i]) line += " " + std::to_string(i) + ":" + std::to_string(hist[i]), hist[i] = 0;
-        std::fprintf(stderr, "[gow-speed-hist] field/10 counts:%s\n", line.c_str());
-        std::fprintf(stderr, "[gow-speed] frames=%llu wall=%.2f game=%.3f speed=%.3f delta_min=%.4f delta_max=%.4f\n",
+        std::fprintf(stderr, "[ps2x-speed-hist] field/10 counts:%s\n", line.c_str());
+        std::fprintf(stderr, "[ps2x-speed] frames=%llu wall=%.2f game=%.3f speed=%.3f delta_min=%.4f delta_max=%.4f\n",
                      static_cast<unsigned long long>(frames), wall, gameSeconds, gameSeconds / wall,
                      frames && maxDelta > 0.0 ? minDelta : 0.0, maxDelta);
         windowStart = now; frames = 0; gameSeconds = 0.0; minDelta = 1e9; maxDelta = 0.0;
@@ -125,7 +125,7 @@ namespace ps2_perf
         static const bool frames = countFrames(), speed = deltaDiag();
         if (!frames && !speed) return;
         static const uint32_t framePc = [] {
-            const char *value = std::getenv("GOW_PERF_FRAME_PC");
+            const char *value = std::getenv("PS2X_PERF_FRAME_PC");
             return value ? static_cast<uint32_t>(std::strtoul(value, nullptr, 0)) : 0u;
         }();
         // Solo entradas a la función elegida: las reanudaciones no cuentan como cuadros nuevos.
@@ -152,7 +152,7 @@ namespace ps2_perf
         }
         const uint64_t flips = guestFlips.load(std::memory_order_relaxed);
         const uint64_t frames = hostFrames.load(std::memory_order_relaxed);
-        std::fprintf(stderr, "[gow-perf] t=%.2f window=%.2f ee_ms=%.2f vu_ms=%.2f gs_ms=%.2f iop_ms=%.2f guest_wait_ms=%.2f upload_ms=%.2f host_wait_ms=%.2f guest_flip_hz=%.2f host_hz=%.2f\n",
+        std::fprintf(stderr, "[ps2x-perf] t=%.2f window=%.2f ee_ms=%.2f vu_ms=%.2f gs_ms=%.2f iop_ms=%.2f guest_wait_ms=%.2f upload_ms=%.2f host_wait_ms=%.2f guest_flip_hz=%.2f host_hz=%.2f\n",
             (now - first) * 1e-9, seconds, ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6],
             (flips - previousFlips) / seconds, (frames - previousFrames) / seconds);
         previousFlips = flips; previousFrames = frames; last = now;

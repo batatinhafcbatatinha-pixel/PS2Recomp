@@ -202,7 +202,7 @@ uniform float uTa0;
 uniform float uTa1;
 uniform int uAem;
 uniform int uAte, uAtst, uAref;
-uniform int uFailTint; // debug: GOW_GS_HW_FAILTINT paints alpha-test failing fragments magenta
+uniform int uFailTint; // debug: PS2X_GS_HW_FAILTINT paints alpha-test failing fragments magenta
 uniform int uPass; // 0 = no alpha test, 1 = keep passing fragments, 2 = keep failing fragments
 uniform float uBlendScale; // 1/128 style: alpha factor = min(a * scale, 1)
 
@@ -505,7 +505,7 @@ void main()
 
 struct GSHwBackend::Impl
 {
-    bool xferWatchHit = false; // GOW_GS_HW_XFERWATCH: log the next upload's first bytes
+    bool xferWatchHit = false; // PS2X_GS_HW_XFERWATCH: log the next upload's first bytes
     GSTextureStore store; // uploaded texture bytes + CLUT (no rasteriser, no framebuffer)
     GSGL::Context context;
     bool initialized = false, failed = false;
@@ -616,7 +616,7 @@ struct GSHwBackend::Impl
         uint64_t draws = 0, batches = 0, skippedPsm = 0, unsupportedBlend = 0, texDecodes = 0, texHits = 0, skippedPrim = 0;
         std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
     } stats;
-    bool statsEnabled = std::getenv("GOW_GS_HW_STATS") != nullptr;
+    bool statsEnabled = std::getenv("PS2X_GS_HW_STATS") != nullptr;
 
     // PS2X_GS_GPUPROF=1: GPU time (timestamp queries around each batch) and GS-thread CPU time per kind of batch, summed
     // per frame and printed every 60 presents ([gs:gpuprof]). The queries are read after the present readback, which
@@ -979,7 +979,7 @@ struct GSHwBackend::Impl
                 oy = py;
                 return t;
             }
-        static const bool rtLog = std::getenv("GOW_GS_HW_RTLOG") != nullptr;
+        static const bool rtLog = std::getenv("PS2X_GS_HW_RTLOG") != nullptr;
         if (rtLog)
             std::fprintf(stderr, "[gs-hw-rt] new fbp=%u fbw=%u\n", fbp, fbw);
         targets.emplace_back();
@@ -991,7 +991,7 @@ struct GSHwBackend::Impl
     // another FBW, and makes dst the newer of the two. Runs of pages that stay on one row in both layouts go in one copy.
     void copyPages(const RenderTarget &src, RenderTarget &dst)
     {
-        static const bool rtLog = std::getenv("GOW_GS_HW_RTLOG") != nullptr;
+        static const bool rtLog = std::getenv("PS2X_GS_HW_RTLOG") != nullptr;
         if (rtLog)
             std::fprintf(stderr, "[gs-hw-rt] pages fbp=%u fbw=%u -> %u used=%ux%u\n", src.fbp, src.fbw, dst.fbw, src.usedW, src.usedH);
         const Api &g = gl();
@@ -1140,7 +1140,7 @@ struct GSHwBackend::Impl
         const Api &g = gl();
         std::vector<uint32_t> pixels;
         decodeDirect(s, pixels);
-        static const int texDumpLimit = std::getenv("GOW_GS_HW_TEXDUMP") ? std::atoi(std::getenv("GOW_GS_HW_TEXDUMP")) : 0;
+        static const int texDumpLimit = std::getenv("PS2X_GS_HW_TEXDUMP") ? std::atoi(std::getenv("PS2X_GS_HW_TEXDUMP")) : 0;
         static int texDumped = 0;
         if (texDumped < texDumpLimit && s.textureWidth > 16)
         {
@@ -1203,7 +1203,7 @@ struct GSHwBackend::Impl
             for (uint32_t x = 0; x < w; ++x)
                 line[x] = GSCpuInternal::applyTexa(s.texa, t.psm, sixteen ? GSCpuInternal::Rgba5551ToRgba8888(static_cast<uint16_t>(line[x])) : line[x]);
         }
-        static const bool check = std::getenv("GOW_GS_TEXCHECK") != nullptr;
+        static const bool check = std::getenv("PS2X_GS_TEXCHECK") != nullptr;
         if (check)
         {
             static int mismatches = 0, checked = 0;
@@ -1264,10 +1264,10 @@ struct GSHwBackend::Impl
         for (uint32_t y = 0; y < tex.height; ++y)
             GSMem::ReadIndexRun(vram, t.psm, t.tbp0, t.tbw, 0u, y, tex.width,
                                 indices.data() + static_cast<size_t>(y) * tex.width);
-        static const long idxDumpTbp = std::getenv("GOW_GS_HW_PALDUMP") ? std::strtol(std::getenv("GOW_GS_HW_PALDUMP"), nullptr, 16) : -1;
+        static const long idxDumpTbp = std::getenv("PS2X_GS_HW_PALDUMP") ? std::strtol(std::getenv("PS2X_GS_HW_PALDUMP"), nullptr, 16) : -1;
         static int idxDumped = 0;
-        // GOW_GS_HW_PALDUMPMAX=<n>: dump the first n decodes of that block's index texture (default 4)
-        static const int idxDumpMax = std::getenv("GOW_GS_HW_PALDUMPMAX") ? std::atoi(std::getenv("GOW_GS_HW_PALDUMPMAX")) : 4;
+        // PS2X_GS_HW_PALDUMPMAX=<n>: dump the first n decodes of that block's index texture (default 4)
+        static const int idxDumpMax = std::getenv("PS2X_GS_HW_PALDUMPMAX") ? std::atoi(std::getenv("PS2X_GS_HW_PALDUMPMAX")) : 4;
         // PS2X_GS_HW_IDXDUMP=<n>: dump the first n index textures decoded, whatever their block.
         static const int idxDumpAny = std::getenv("PS2X_GS_HW_IDXDUMP") ? std::atoi(std::getenv("PS2X_GS_HW_IDXDUMP")) : 0;
         if (((idxDumpTbp >= 0 && static_cast<long>(t.tbp0) == idxDumpTbp && idxDumped < idxDumpMax) ||
@@ -1349,8 +1349,8 @@ struct GSHwBackend::Impl
         uint64_t key = currentClutHash();
         key = key * 1099511628211ull ^ (t.cpsm | (t.csm << 8) | (t.csa << 16) | (static_cast<uint64_t>(t.psm & 63) << 24));
         key = key * 1099511628211ull ^ (static_cast<uint64_t>(s.texa.ta0) | (static_cast<uint64_t>(s.texa.ta1) << 8) | (static_cast<uint64_t>(s.texa.aem) << 16));
-        // GOW_GS_HW_PALDUMP=<tbp hex>: debug, print the palette of each CLUT (cbp) the draws textured from that block use (rgba per entry)
-        static const long palDumpTbp = std::getenv("GOW_GS_HW_PALDUMP") ? std::strtol(std::getenv("GOW_GS_HW_PALDUMP"), nullptr, 16) : -1;
+        // PS2X_GS_HW_PALDUMP=<tbp hex>: debug, print the palette of each CLUT (cbp) the draws textured from that block use (rgba per entry)
+        static const long palDumpTbp = std::getenv("PS2X_GS_HW_PALDUMP") ? std::strtol(std::getenv("PS2X_GS_HW_PALDUMP"), nullptr, 16) : -1;
         static std::vector<uint32_t> palDumpedCbp; // one dump per CLUT address
         if (palDumpTbp >= 0 && static_cast<long>(t.tbp0) == palDumpTbp && palDumpedCbp.size() < 8 &&
             std::find(palDumpedCbp.begin(), palDumpedCbp.end(), t.cbp) == palDumpedCbp.end())
@@ -1886,7 +1886,7 @@ struct GSHwBackend::Impl
         ++stats.batches;
     }
 
-    // GOW_GS_HW_DUMP window: skipped batches are listed in order with the drawn ones
+    // PS2X_GS_HW_DUMP window: skipped batches are listed in order with the drawn ones
     void dumpSkipped(const GSDrawState &s, const GSPrimitiveBatch &b, const char *why)
     {
         if (dumpPresents < 0 || presentCount < dumpPresents || presentCount >= dumpPresents + 3 || dumped >= dumpMax)
@@ -2304,14 +2304,14 @@ struct GSHwBackend::Impl
             ++stats.unsupportedBlend;
     }
 
-    int dumpPresents = std::getenv("GOW_GS_HW_DUMP") ? std::atoi(std::getenv("GOW_GS_HW_DUMP")) : -1;
+    int dumpPresents = std::getenv("PS2X_GS_HW_DUMP") ? std::atoi(std::getenv("PS2X_GS_HW_DUMP")) : -1;
     int presentCount = 0, dumped = 0, dumpedAt = 0;
-    const int dumpMax = std::getenv("GOW_GS_HW_DUMPMAX") ? std::atoi(std::getenv("GOW_GS_HW_DUMPMAX")) : 4000;
+    const int dumpMax = std::getenv("PS2X_GS_HW_DUMPMAX") ? std::atoi(std::getenv("PS2X_GS_HW_DUMPMAX")) : 4000;
     bool dumpAfterSkip = false;
-    const bool dumpAll = std::getenv("GOW_GS_HW_DUMPALL") != nullptr;
+    const bool dumpAll = std::getenv("PS2X_GS_HW_DUMPALL") != nullptr;
 
-    int onlyLo = std::getenv("GOW_GS_HW_ONLY") ? std::atoi(std::getenv("GOW_GS_HW_ONLY")) : -1;
-    int onlyHi = std::getenv("GOW_GS_HW_ONLY") && std::strchr(std::getenv("GOW_GS_HW_ONLY"), '-') ? std::atoi(std::strchr(std::getenv("GOW_GS_HW_ONLY"), '-') + 1) : 1 << 30;
+    int onlyLo = std::getenv("PS2X_GS_HW_ONLY") ? std::atoi(std::getenv("PS2X_GS_HW_ONLY")) : -1;
+    int onlyHi = std::getenv("PS2X_GS_HW_ONLY") && std::strchr(std::getenv("PS2X_GS_HW_ONLY"), '-') ? std::atoi(std::strchr(std::getenv("PS2X_GS_HW_ONLY"), '-') + 1) : 1 << 30;
     int frameBatch = 0;
 
     // Z buffers whose memory the game has inverted (Z' = 0xFFFFFF - Z) with a full-screen colour draw into the Z memory
@@ -2389,11 +2389,11 @@ struct GSHwBackend::Impl
         profKind = kProfFlat;
         const uint64_t profDecodes = stats.texDecodes;
         const GSContext &c = s.context;
-        // GOW_GS_HW_SKIPTBP=<hex>: debug, skip draws textured from that block (bisecting post passes)
-        static const long skipTbp = std::getenv("GOW_GS_HW_SKIPTBP") ? std::strtol(std::getenv("GOW_GS_HW_SKIPTBP"), nullptr, 16) : -1;
+        // PS2X_GS_HW_SKIPTBP=<hex>: debug, skip draws textured from that block (bisecting post passes)
+        static const long skipTbp = std::getenv("PS2X_GS_HW_SKIPTBP") ? std::strtol(std::getenv("PS2X_GS_HW_SKIPTBP"), nullptr, 16) : -1;
         if (skipTbp >= 0 && s.prim.tme && static_cast<long>(c.tex0.tbp0) == skipTbp)
             return;
-        static const double dumpAtSec = std::getenv("GOW_GS_HW_DUMPAT") ? std::atof(std::getenv("GOW_GS_HW_DUMPAT")) : -1.0;
+        static const double dumpAtSec = std::getenv("PS2X_GS_HW_DUMPAT") ? std::atof(std::getenv("PS2X_GS_HW_DUMPAT")) : -1.0;
         static const auto t0 = std::chrono::steady_clock::now();
         const double nowSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         if (dumpAtSec >= 0.0 && nowSec >= dumpAtSec && dumpedAt == 0 && frameBatch == 1)
@@ -2467,7 +2467,7 @@ struct GSHwBackend::Impl
         // depth
         // ZTE = 0 means no depth test on the GS (the movie player draws its picture sprite with TEST = 0): ALWAYS
         const uint32_t ztst = ((c.test >> 16) & 1u) ? static_cast<uint32_t>((c.test >> 17) & 3u) : 1u;
-        static const bool noDepth = std::getenv("GOW_GS_HW_NODEPTH") != nullptr;
+        static const bool noDepth = std::getenv("PS2X_GS_HW_NODEPTH") != nullptr;
         // Z buffer in this target's own colour memory: tested and written in the shader against the colour words
         const bool zAlias = c.zbuf.zbp == c.frame.fbp && ((c.test >> 16) & 1u) != 0u &&
                             (c.frame.psm == GS_PSM_CT32 || c.frame.psm == GS_PSM_CT24);
@@ -2681,10 +2681,10 @@ struct GSHwBackend::Impl
         setUniform1i(locAte, ate ? 1 : 0);
         setUniform1i(locAtst, static_cast<GLint>(atst));
         setUniform1i(locAref, static_cast<GLint>(aref));
-        static const bool forceNoTest = std::getenv("GOW_GS_HW_NOATEST") != nullptr;
+        static const bool forceNoTest = std::getenv("PS2X_GS_HW_NOATEST") != nullptr;
         setUniform1i(locPass, (ate && !forceNoTest) ? 1 : 0);
         setUniform1i(locFailTint, 0);
-        static const int traceAt = std::getenv("GOW_GS_HW_DEPTHTRACE") ? std::atoi(std::getenv("GOW_GS_HW_DEPTHTRACE")) : -1;
+        static const int traceAt = std::getenv("PS2X_GS_HW_DEPTHTRACE") ? std::atoi(std::getenv("PS2X_GS_HW_DEPTHTRACE")) : -1;
         const bool tracing = traceAt >= 0 && presentCount >= traceAt && presentCount < traceAt + 1 && rt.depth && rt.fbp == 0;
         const auto depthStats = [&](const char *when)
         {
@@ -2698,9 +2698,9 @@ struct GSHwBackend::Impl
                          verts[0].z, c.zbuf.zmask ? 1 : 0, ztst, verts.size(), c.tex0.tbp0);
         };
         if (tracing) depthStats("before");
-        // GOW_GS_HW_VOLTRACE=<n>: the first n COLCLAMP=0 draws (shadow volumes): vertex depth sent (after the Z-inversion
+        // PS2X_GS_HW_VOLTRACE=<n>: the first n COLCLAMP=0 draws (shadow volumes): vertex depth sent (after the Z-inversion
         // flip), the depth buffer under the volume's bounding box, the depth test and the blend path
-        static const int volTrace = std::getenv("GOW_GS_HW_VOLTRACE") ? std::atoi(std::getenv("GOW_GS_HW_VOLTRACE")) : 0;
+        static const int volTrace = std::getenv("PS2X_GS_HW_VOLTRACE") ? std::atoi(std::getenv("PS2X_GS_HW_VOLTRACE")) : 0;
         static int volTraced = 0;
         int volBox[4] = {0, -1, 0, -1};
         if ((s.colclamp & 1u) == 0u && zInv && volTraced < volTrace && rt.depth)
@@ -2756,12 +2756,12 @@ struct GSHwBackend::Impl
                 (px[i] < 127 ? below : px[i] > 127 ? above : equal) += 1;
             std::fprintf(stderr, "[gs-hw-vol]   after: G<127 %zu, G>127 %zu, G=127 %zu\n", below, above, equal);
         }
-        static const bool noFailPass = std::getenv("GOW_GS_HW_NOFAIL") != nullptr;
+        static const bool noFailPass = std::getenv("PS2X_GS_HW_NOFAIL") != nullptr;
         if (ate && afail != 0u && !noFailPass)
         {
             // failing fragments: 1 FB_ONLY (colour+alpha, no Z), 2 ZB_ONLY (Z only), 3 RGB_ONLY (colour, no alpha, no Z)
             setUniform1i(locPass, 2);
-            static const bool failTint = std::getenv("GOW_GS_HW_FAILTINT") != nullptr;
+            static const bool failTint = std::getenv("PS2X_GS_HW_FAILTINT") != nullptr;
             setUniform1i(locFailTint, (failTint && afail == 3u && s.prim.tme && c.frame.fbp == 0u) ? 1 : 0);
             if (afail == 1u) { g.DepthMask(kFalse); }
             else if (afail == 2u) { g.ColorMask(kFalse, kFalse, kFalse, kFalse); }
@@ -2777,17 +2777,17 @@ struct GSHwBackend::Impl
         }
         ++stats.batches;
         g.Disable(kScissorTest);
-        static const int rtDumpAt = std::getenv("GOW_GS_HW_RTDUMP") ? std::atoi(std::getenv("GOW_GS_HW_RTDUMP")) : -1;
-        static const double rtDumpSec = std::getenv("GOW_GS_HW_RTDUMPAT") ? std::atof(std::getenv("GOW_GS_HW_RTDUMPAT")) : -1.0;
+        static const int rtDumpAt = std::getenv("PS2X_GS_HW_RTDUMP") ? std::atoi(std::getenv("PS2X_GS_HW_RTDUMP")) : -1;
+        static const double rtDumpSec = std::getenv("PS2X_GS_HW_RTDUMPAT") ? std::atof(std::getenv("PS2X_GS_HW_RTDUMPAT")) : -1.0;
         static const auto rtT0 = std::chrono::steady_clock::now();
         static int rtDumpPresent = -1;
-        // GOW_GS_HW_RTDUMPRANGE=a-b: batches of that frame to dump (default 26-46)
-        static const char *rtRange = std::getenv("GOW_GS_HW_RTDUMPRANGE");
+        // PS2X_GS_HW_RTDUMPRANGE=a-b: batches of that frame to dump (default 26-46)
+        static const char *rtRange = std::getenv("PS2X_GS_HW_RTDUMPRANGE");
         static const int rtDumpLo = rtRange ? std::atoi(rtRange) : 26;
         static const int rtDumpHi = rtRange && std::strchr(rtRange, '-') ? std::atoi(std::strchr(rtRange, '-') + 1) : 46;
-        // GOW_GS_HW_RTDUMPFBP=<n>: dump that render target instead of fbp 0 / 208
-        static const long rtDumpFbp = std::getenv("GOW_GS_HW_RTDUMPFBP") ? std::strtol(std::getenv("GOW_GS_HW_RTDUMPFBP"), nullptr, 0) : -1;
-        static std::vector<bool> rtDumped(1024, false); // with the GOW_GS_HW_DUMP window: the first frame that reaches a batch wins
+        // PS2X_GS_HW_RTDUMPFBP=<n>: dump that render target instead of fbp 0 / 208
+        static const long rtDumpFbp = std::getenv("PS2X_GS_HW_RTDUMPFBP") ? std::strtol(std::getenv("PS2X_GS_HW_RTDUMPFBP"), nullptr, 0) : -1;
+        static std::vector<bool> rtDumped(1024, false); // with the PS2X_GS_HW_DUMP window: the first frame that reaches a batch wins
         if (rtDumpSec >= 0.0 && rtDumpPresent < 0 && frameBatch == 1 && std::chrono::duration<double>(std::chrono::steady_clock::now() - rtT0).count() >= rtDumpSec)
             rtDumpPresent = presentCount;
         if (((rtDumpAt >= 0 && presentCount == rtDumpAt) || (rtDumpPresent >= 0 && presentCount >= rtDumpPresent && presentCount <= rtDumpPresent + 1) || (rtRange && dumpPresents >= 0 && presentCount >= dumpPresents && presentCount < dumpPresents + 3 && !rtDumped[frameBatch & 1023])) && (rtDumpFbp >= 0 ? static_cast<long>(rt.fbp) == rtDumpFbp : (rt.fbp == 0 || rt.fbp == 208)) && frameBatch >= rtDumpLo && frameBatch <= rtDumpHi)
@@ -2823,13 +2823,13 @@ struct GSHwBackend::Impl
                 std::fprintf(stderr, "[gs-hw] GL error 0x%x after batch %llu\n", err, (unsigned long long)stats.batches), ++errorsShown;
     }
 
-    // GOW-Port: GOW_GS_TEXSRC=1 classifies every texture decode (and target readback) by where its data came from, every
+    // GOW-Port: PS2X_GS_TEXSRC=1 classifies every texture decode (and target readback) by where its data came from, every
     // 5 s: one upload of the same format and buffer, parts / other formats of uploads, local copies, render targets.
     // Measures what a texture store without the GS memory image must handle (docs/native-port.md, step 5).
     struct UploadRect { uint32_t dbp, dbw, dpsm, x, y, w, h, dir; };
     std::vector<UploadRect> uploadRects;
     std::map<std::string, uint64_t> texSources;
-    const bool texSrcDiag = std::getenv("GOW_GS_TEXSRC") != nullptr;
+    const bool texSrcDiag = std::getenv("PS2X_GS_TEXSRC") != nullptr;
     void noteTransfer(const GSTransferCommand &c)
     {
         if (!texSrcDiag)
@@ -2967,10 +2967,10 @@ void GSHwBackend::BeginTransfer(const GSTransferCommand &command)
         const uint32_t rows = static_cast<uint32_t>(command.trxpos.dsay) + command.trxreg.rrh;
         const uint32_t lo = command.bitbltbuf.dbp, hi = lo + spanBlocks(command.bitbltbuf.dpsm, command.bitbltbuf.dbw, rows);
         d.invalidateBlocks(lo, hi);
-        // GOW_GS_HW_XFERWATCH=<hex block>: debug, log the transfers whose block range holds that block
-        static const long xferWatch = std::getenv("GOW_GS_HW_XFERWATCH") ? std::strtol(std::getenv("GOW_GS_HW_XFERWATCH"), nullptr, 16) : -1;
-        // GOW_GS_HW_XFERRANGE=<lo hex>-<hi hex>: also log every transfer whose destination block lies in [lo, hi)
-        static const char *xferRange = std::getenv("GOW_GS_HW_XFERRANGE");
+        // PS2X_GS_HW_XFERWATCH=<hex block>: debug, log the transfers whose block range holds that block
+        static const long xferWatch = std::getenv("PS2X_GS_HW_XFERWATCH") ? std::strtol(std::getenv("PS2X_GS_HW_XFERWATCH"), nullptr, 16) : -1;
+        // PS2X_GS_HW_XFERRANGE=<lo hex>-<hi hex>: also log every transfer whose destination block lies in [lo, hi)
+        static const char *xferRange = std::getenv("PS2X_GS_HW_XFERRANGE");
         static const long rangeLo = xferRange ? std::strtol(xferRange, nullptr, 16) : -1;
         static const long rangeHi = xferRange && std::strchr(xferRange, '-') ? std::strtol(std::strchr(xferRange, '-') + 1, nullptr, 16) : -1;
         if (rangeLo >= 0 && static_cast<long>(lo) >= rangeLo && static_cast<long>(lo) < rangeHi && command.bitbltbuf.dbp != 0x2800u)
@@ -3005,7 +3005,7 @@ void GSHwBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
     d.store.Upload(data, sizeBytes);
     if (watched && d.vram)
     {
-        static const long block = std::strtol(std::getenv("GOW_GS_HW_XFERWATCH"), nullptr, 16);
+        static const long block = std::strtol(std::getenv("PS2X_GS_HW_XFERWATCH"), nullptr, 16);
         uint32_t h = 2166136261u;
         for (uint32_t i = 0; i < 8192u; ++i)
             h = (h ^ d.vram[static_cast<size_t>(block) * 256u + i]) * 16777619u;
@@ -3111,8 +3111,8 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
             h /= 2u;
         return enabled && display != 0u && w != 0u && h != 0u;
     };
-    // GOW_GS_HW_DISPLOG=1: the display registers each time they change (picture size and placement per mode)
-    static const bool dispLog = std::getenv("GOW_GS_HW_DISPLOG") != nullptr;
+    // PS2X_GS_HW_DISPLOG=1: the display registers each time they change (picture size and placement per mode)
+    static const bool dispLog = std::getenv("PS2X_GS_HW_DISPLOG") != nullptr;
     static uint64_t lastDisp[6] = {};
     if (dispLog && (request.pmode != lastDisp[0] || request.dispfb1 != lastDisp[1] || request.display1 != lastDisp[2] ||
                     request.dispfb2 != lastDisp[3] || request.display2 != lastDisp[4] || request.smode2 != lastDisp[5]))
@@ -3150,9 +3150,9 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
     const uint32_t fbp = ok1 ? fbp1 : fbp2, w = ok1 ? w1 : w2, h = std::min(ok1 ? h1 : h2, kTvLines);
     frame.displayFbp = fbp;
     frame.sourceFbp = fbp;
-    // GOW_GS_HW_DISPDUMP=<n>: the n-th present after the displayed buffer's size changed (e.g. a movie starts) writes that
+    // PS2X_GS_HW_DISPDUMP=<n>: the n-th present after the displayed buffer's size changed (e.g. a movie starts) writes that
     // whole render target to gs_hw_disp_<fbp>_<w>x<h>.ppm (what the read circuit can reach, beyond the displayed area)
-    static const int dispDumpAt = std::getenv("GOW_GS_HW_DISPDUMP") ? std::atoi(std::getenv("GOW_GS_HW_DISPDUMP")) : -1;
+    static const int dispDumpAt = std::getenv("PS2X_GS_HW_DISPDUMP") ? std::atoi(std::getenv("PS2X_GS_HW_DISPDUMP")) : -1;
     static uint32_t dispDumpSize = 0;
     static int dispDumpCount = 0;
     if (dispDumpAt >= 0)
@@ -3184,7 +3184,7 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
         frame.pixels.assign(static_cast<size_t>(outW) * outH * 4u, 0u);
     const Api &g = d.gl();
     g.PixelStorei(kPackAlignment, 1);
-    static const int depthDumpAt = std::getenv("GOW_GS_HW_DEPTHDUMP") ? std::atoi(std::getenv("GOW_GS_HW_DEPTHDUMP")) : -1;
+    static const int depthDumpAt = std::getenv("PS2X_GS_HW_DEPTHDUMP") ? std::atoi(std::getenv("PS2X_GS_HW_DEPTHDUMP")) : -1;
     if (depthDumpAt >= 0 && d.presentCount == depthDumpAt)
     {
         RenderTarget *main = d.findTarget(0);
@@ -3206,9 +3206,9 @@ PresentationFrame GSHwBackend::Present(const GSPresentationRequest &request)
         }
     }
 
-    // GOW_GS_HW_EDGELOG=1: every 300 presents, the displayed buffer's first host rows (at x = width/2) and columns
+    // PS2X_GS_HW_EDGELOG=1: every 300 presents, the displayed buffer's first host rows (at x = width/2) and columns
     // (at y = height/2) before composition (edge artefacts: what the frame buffer holds there)
-    static const bool edgeLog = std::getenv("GOW_GS_HW_EDGELOG") != nullptr;
+    static const bool edgeLog = std::getenv("PS2X_GS_HW_EDGELOG") != nullptr;
     if (edgeLog && d.presentCount % 300 == 0)
         if (RenderTarget *rt = d.findTarget(fbp))
         {

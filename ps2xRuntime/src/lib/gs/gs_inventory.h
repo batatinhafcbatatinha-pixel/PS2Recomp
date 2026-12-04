@@ -1,4 +1,4 @@
-// GOW-Port: GOW_GS_INVENTORY=1 classifies what the game does with the GS, to size a render-target renderer: which draws sample
+// GOW-Port: PS2X_GS_INVENTORY=1 classifies what the game does with the GS, to size a render-target renderer: which draws sample
 // textures that live inside earlier render targets (same or other pixel format), feedback draws (FBP==TBP), depth-as-texture,
 // CLUT loads from render targets, uploads/readbacks that touch render targets and CPU VRAM accessors. Printed every 5 s.
 #pragma once
@@ -137,7 +137,7 @@ private:
         uint32_t base, fbw;
         uint8_t psm;
     };
-    GsInventory() : m_enabled(std::getenv("GOW_GS_INVENTORY") != nullptr), m_last(std::chrono::steady_clock::now()) {}
+    GsInventory() : m_enabled(std::getenv("PS2X_GS_INVENTORY") != nullptr), m_last(std::chrono::steady_clock::now()) {}
     static int family(uint8_t psm)
     {
         switch (psm & 0x0F)
