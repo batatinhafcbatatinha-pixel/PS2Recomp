@@ -893,6 +893,9 @@ namespace ps2x::iop::detail
             else if (iequals(library, "thsemap") && ordinal == 8u) // WaitSema
                 ready = [&, id = static_cast<int>(cpu.gpr[4])]()
                 { return kernel.semaphoreReady(id); };
+            else if ((iequals(library, "thbase") || iequals(library, "threadman")) && ordinal == 24u) // SleepThread
+                ready = [&]()
+                { return kernel.identityWakeupPending(); };
             else if ((iequals(library, "thbase") || iequals(library, "threadman")) && ordinal == 33u) // DelayThread
             {
                 wakeCycle = totalCycles + (static_cast<uint64_t>(cpu.gpr[4]) * kIopClockHz + 999'999ull) / 1'000'000ull;

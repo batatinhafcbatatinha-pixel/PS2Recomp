@@ -95,9 +95,19 @@ namespace ps2x::iop::detail
 
         // RPC server functions run through the bridge outside the scheduler, but on hardware they run inside the
         // thread that called sceSifRegisterRpc/sceSifRpcLoop. While no thread is current, GetThreadId and
-        // ReferThreadStatus(0) report this identity (e.g. Ben10's IOMGR reads its context from the thread option).
+        // ReferThreadStatus(0) report this identity (e.g. a game's IOMGR reads its context from the thread option).
         [[nodiscard]] int currentThreadId() const noexcept { return m_currentThread ? m_currentThread->id : 0; }
-        int setIdentityThread(int id) noexcept { const int previous = m_identityThreadId; m_identityThreadId = id; return previous; }
+        int setIdentityThread(int id) noexcept
+        {
+            const int previous = m_identityThreadId;
+            m_identityThreadId = id;
+            m_identityWakeups = 0;
+            return previous;
+        }
+        // A handler that sleeps (SleepThread) waits for a WakeupThread aimed at its identity: other threads run
+        // meanwhile (IopEmulator waitOutsideThread) and their wakeups are counted here instead of waking the real
+        // server thread, which on hardware is the one running the handler.
+        [[nodiscard]] bool identityWakeupPending() const noexcept { return m_identityWakeups > 0; }
 
     private:
         struct Semaphore
@@ -143,5 +153,6 @@ namespace ps2x::iop::detail
         uint32_t m_nextMailboxId = 1;
         IopThread *m_currentThread = nullptr;
         int m_identityThreadId = 0;
+        int m_identityWakeups = 0;
     };
 }

@@ -193,6 +193,8 @@ namespace ps2x::iop::detail
                 else
                     sleepCurrent(cpu);
             }
+            else if (m_identityThreadId != 0 && m_identityWakeups > 0)
+                --m_identityWakeups; // a handler's sleep, ended by the wakeup waitOutsideThread waited for
             setV0(0);
             return true;
         case 25:
@@ -205,7 +207,9 @@ namespace ps2x::iop::detail
                 setV0(-1);
                 return true;
             }
-            if (it->second.state == IopThreadState::Sleep)
+            if (id == m_identityThreadId && (m_currentThread == nullptr || m_currentThread->id != id))
+                ++m_identityWakeups; // for the handler running as this thread, not the thread parked in its RPC loop
+            else if (it->second.state == IopThreadState::Sleep)
                 it->second.state = IopThreadState::Ready;
             else
                 ++it->second.wakeupCount;

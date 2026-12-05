@@ -7,12 +7,16 @@
 - IOP-side client services shared by all games (loadfile, libfs, directory listing, pad2)
 - runtime arena below the executable by default (no clash with a stack or heap at the top of RAM)
 - launcher + one-click install/build/play (`Launcher.cmd`, [port-installer](https://github.com/batatinhafcbatatinha-pixel/port-installer) submodule in `tools/port-installer`)
-- runs from the extracted disc folder (no ISO at run time), sector layout kept
+- runs from the extracted disc folder (no ISO at run time), sector layout kept; a folder bigger than one DVD layer gets a
+  layer-1 volume (port-installer `layout.py`) and `sceCdReadDvdDualInfo` finds the break from the layer-0 volume size
+  (`ps2xIOP/src/emulator/imports/iop_cdvd.cpp`)
 - hardware GS renderer (OpenGL 4.6): internal resolution, GPU detile and scanout, mipmaps, shared-texture present
 - GS frontend, VIF1/VU1/GIF on their own threads; flips queued behind pending work
 - native VU1 blocks (ahead-of-time), VU1 Q/P/FSAND timing
 - PATH3 gating and DMA chain fixes (no cut at 4096 tags), exact Gouraud in the software GS
-- IOP modules (IRX) recompiled statically (AOT, HI16/LO16 pairing), IOP kernel, module loader, RPC, SIF and timer fixes
+- IOP modules (IRX) recompiled statically (AOT, HI16/LO16 pairing), IOP kernel, module loader, RPC, SIF and timer fixes;
+  an RPC handler that sleeps until another IOP thread wakes it keeps the rest of the IOP running meanwhile
+  (`waitOutsideThread` in `iop_emulator.cpp`, identity wakeups in `iop_kernel`)
 - native SPU2 audio, MPEG video, CDVD and memory card fixes
 - OHCI USB host only with `PS2X_IOP_USB=1`
 - wall-clock EE timing, scheduler and thread fixes, per-call runtime costs removed

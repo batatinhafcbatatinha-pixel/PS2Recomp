@@ -102,8 +102,12 @@ namespace ps2x::iop::detail
 
         size_t directoryRecordSize(size_t identifierSize)
         {
+            // Mastered discs follow every identifier with a 0 byte (the padding, or a system-use area that starts
+            // with 0), and some games compare names as C strings straight out of the sector. Odd-length records
+            // therefore get two zero bytes of system use instead of none; the one-byte self/parent names keep the
+            // standard 34 bytes (the volume descriptor holds one of them).
             const size_t unpadded = 33u + identifierSize;
-            return unpadded + (unpadded & 1u);
+            return unpadded + ((unpadded & 1u) ? 1u : identifierSize > 1u ? 2u : 0u);
         }
 
         uint32_t directoryBytesFor(const std::vector<size_t> &identifierSizes)
@@ -206,6 +210,8 @@ namespace ps2x::iop::detail
             nodes.clear();
             metadataSectors.clear();
             imageHandle = 0u;
+            layer1Probed = false;
+            layer1Start = 0u;
         }
 
         bool dispatchImport(uint16_t ordinal, IopCpuState &cpu)
@@ -357,6 +363,18 @@ namespace ps2x::iop::detail
                 mediaMode = a0;
                 cpu.gpr[2] = 1u;
                 return true;
+
+            case 83: // sceCdReadDvdDualInfo(int *on_dual, u32 *layer1_start). LSNs stay absolute on both layers.
+                     // Drivers fail their reads when this returns 0.
+            {
+                const uint32_t layer1 = layer1StartSector();
+                if (a0 != 0u)
+                    memory.write32(a0, layer1 != 0u ? 1u : 0u);
+                if (a1 != 0u)
+                    memory.write32(a1, layer1);
+                cpu.gpr[2] = 1u;
+                return true;
+            }
 
             default:
                 return false;
@@ -645,7 +663,7 @@ namespace ps2x::iop::detail
 
         // Looks the path up in the real disc image's ISO9660 tree. readSectors serves the image when one is
         // configured, so sceCdSearchFile must report LSNs of that same image: the virtual ISO built from the
-        // extracted files has another layout (Ben10's DATA.PAK: LSN 0x18 there, 0x98F on the disc), and the EE's
+        // extracted files has another layout (one game's data archive: LSN 0x18 there, 0x98F on the disc), and the EE's
         // native sceCdSt* streams read the image (intro FMV started 0x977 sectors early).
         bool searchImage(std::string_view guestPath, uint32_t &lsn, uint32_t &size, bool &directory, std::string &leaf)
         {
@@ -798,6 +816,49 @@ namespace ps2x::iop::detail
             return host.readHostFile(node->handle, offset, destination, wanted, bytesRead) && bytesRead == wanted;
         }
 
+        // A dual-layer disc's layer 0 volume ends where layer 1 starts, and layer 1 opens with its own volume
+        // descriptor 16 sectors in (how drives and emulators find the layer break). 0 = single layer.
+        uint32_t layer1StartSector()
+        {
+            if (layer1Probed)
+                return layer1Start;
+            layer1Probed = true;
+            std::array<uint8_t, kSectorSize> sector{};
+            if (!readHostSectors(kPrimaryVolumeDescriptorLsn, 1u, sector.data()) || std::memcmp(sector.data() + 1u, "CD001", 5u) != 0)
+                return 0u;
+            const uint32_t layer0Sectors = static_cast<uint32_t>(sector[80]) | (static_cast<uint32_t>(sector[81]) << 8) |
+                                           (static_cast<uint32_t>(sector[82]) << 16) | (static_cast<uint32_t>(sector[83]) << 24);
+            std::array<uint8_t, kSectorSize> layer1{};
+            if (layer0Sectors > kPrimaryVolumeDescriptorLsn &&
+                readHostSectors(layer0Sectors + kPrimaryVolumeDescriptorLsn, 1u, layer1.data()) && layer1[0] == 1u &&
+                std::memcmp(layer1.data() + 1u, "CD001", 5u) == 0)
+                layer1Start = layer0Sectors;
+            return layer1Start;
+        }
+
+        // Disc sectors from the image (or the virtual ISO) into host memory.
+        bool readHostSectors(uint32_t lsn, uint32_t sectors, uint8_t *bytes)
+        {
+            const size_t byteCount = static_cast<size_t>(sectors) * kSectorSize;
+            const std::string imagePath = host.hostPath(HostPathKind::CdImage);
+            if (!imagePath.empty())
+            {
+                if (imageHandle == 0u)
+                    imageHandle = host.openHostFile(imagePath);
+                size_t bytesRead = 0u;
+                if (imageHandle != 0u &&
+                    host.readHostFile(imageHandle, static_cast<uint64_t>(lsn) * kSectorSize, bytes, byteCount, bytesRead) &&
+                    bytesRead == byteCount)
+                    return true;
+            }
+            if (!buildVirtualIso())
+                return false;
+            for (uint32_t sector = 0u; sector < sectors; ++sector)
+                if (!readVirtualSector(lsn + sector, bytes + static_cast<size_t>(sector) * kSectorSize))
+                    return false;
+            return true;
+        }
+
         bool readSectors(uint32_t lsn, uint32_t sectors, uint32_t destination)
         {
             static unsigned readProbe = 0;
@@ -817,38 +878,7 @@ namespace ps2x::iop::detail
             }
             const size_t byteCount = static_cast<size_t>(byteCount64);
             std::vector<uint8_t> bytes(byteCount, 0u);
-
-            bool read = false;
-            const std::string imagePath = host.hostPath(HostPathKind::CdImage);
-            if (!imagePath.empty())
-            {
-                if (imageHandle == 0u)
-                    imageHandle = host.openHostFile(imagePath);
-                if (imageHandle != 0u)
-                {
-                    size_t bytesRead = 0u;
-                    read = host.readHostFile(imageHandle,
-                                             static_cast<uint64_t>(lsn) * kSectorSize,
-                                             bytes.data(),
-                                             byteCount,
-                                             bytesRead) &&
-                           bytesRead == byteCount;
-                }
-            }
-
-            if (!read && buildVirtualIso())
-            {
-                read = true;
-                for (uint32_t sector = 0u; sector < sectors; ++sector)
-                {
-                    if (!readVirtualSector(lsn + sector, bytes.data() + static_cast<size_t>(sector) * kSectorSize))
-                    {
-                        read = false;
-                        break;
-                    }
-                }
-            }
-
+            const bool read = readHostSectors(lsn, sectors, bytes.data());
             if (!read || !memory.writeRam(destination, bytes.data(), bytes.size()))
             {
                 lastError = kCdvdErrorRead;
@@ -875,6 +905,8 @@ namespace ps2x::iop::detail
         bool virtualIsoBuilt = false;
         bool virtualIsoValid = false;
         uint32_t volumeSectors = 0u;
+        bool layer1Probed = false;
+        uint32_t layer1Start = 0u; // first sector of a dual-layer disc's layer 1, 0 = single layer
         std::vector<IsoNode> nodes;
         std::unordered_map<uint32_t, std::array<uint8_t, kSectorSize>> metadataSectors;
     };
