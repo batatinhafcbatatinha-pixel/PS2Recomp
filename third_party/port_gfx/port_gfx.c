@@ -1191,6 +1191,8 @@ static int nr_evaluate(VkCommandBuffer cmd, VkImage image, VkImageView view, VkF
         }
         ngx.nr_w = w; ngx.nr_h = h;
         ngx.nr_reset = 1;
+        fprintf(stderr, "[port_gfx] DLSS 5 ready (%ux%u, strength %.2f, style %d)\n", w, h,
+                g.config.dlss5_strength, g.config.dlss5_style);
     }
     color = ngx_resource(image, view, format, w, h, 0);
     output = ngx_resource(ngx.nr_out.image, ngx.nr_out.view, ngx.nr_out.format, w, h, 1);

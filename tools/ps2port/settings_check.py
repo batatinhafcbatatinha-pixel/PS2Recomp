@@ -33,6 +33,8 @@ CASES = {
     'filter-fsr': ({'filter': 2}, {'filter': '2'}, []),
     'vulkan-fsr': ({'api': 1, 'filter': 2}, {'api': '1'}, [r'\[port_gfx\] Vulkan on .*FSR']),
     'vulkan-dlss': ({'api': 1, 'filter': 3}, {'api': '1', 'filter': '3'}, [r'\[port_gfx\] Vulkan on .*DLSS']),
+    # DLSS 5 needs nvngx_dlssnr.dll next to the game (the player's own file; not staged here)
+    'vulkan-dlss5': ({'api': 1, 'filter': 3, 'dlss5': 1}, {'api': '1'}, [r'\[port_gfx\] DLSS 5 ready']),
 }
 SETTINGS = re.compile(r'\[pc-menu\] settings: (.*)')
 
