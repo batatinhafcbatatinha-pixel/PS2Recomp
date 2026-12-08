@@ -48,10 +48,3 @@ jobs:
 
       - name: Tests
         run: ./build/ps2xTest/ps2x_tests
-
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: build-log-${{ matrix.arch }}
-          path: build.log

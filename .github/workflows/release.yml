@@ -1,20 +1,16 @@
 name: Release
 # A release of this repository: one ZIP per platform with the source as a player needs it (submodules filled) and,
-# in the Windows ZIP, the newest Launcher.exe of port-installer at the root. Runs on every push to the default
-# branch, by hand, and daily; the daily and manual runs publish only when the source or the launcher changed.
+# in the Windows ZIP, the newest Launcher.exe of port-installer at the root. Runs only by hand (Actions > Release >
+# Run workflow); untick "force" to publish only when the source or the launcher changed.
 # Tags: v<YYYY.MM.DD>.<run number> (one per published build, never moved or deleted); the newest is "latest", so
 # https://github.com/<repo>/releases/latest/download/<name>-<platform>.zip always points at it.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       force:
         description: Publish even when neither the source nor the launcher changed
         type: boolean
-        default: false
-  schedule:
-    - cron: '20 4 * * *'
+        default: true
 permissions:
   contents: write
 concurrency:

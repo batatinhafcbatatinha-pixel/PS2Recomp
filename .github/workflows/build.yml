@@ -70,11 +70,3 @@ jobs:
         shell: cmd
         run: |
           .\build\ps2xTest\Release\ps2x_tests.exe
-      - name: Upload artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: PS2Recomp - Windows
-          path: |
-            build/ps2xAnalyzer/Release/*.exe
-            build/ps2xRecomp/Release/*.exe
-            build/ps2xTest/Release/*.exe
